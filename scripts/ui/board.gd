@@ -940,6 +940,18 @@ func hero_anchor(side: int) -> Vector2:
 	return panel.position + Vector2(78, 106)
 
 
+## Where the attacking card lunges: the attacked creature, or else the opposing hero.
+func _attack_point(ev: Dictionary) -> Vector2:
+	if ev["target"] == "creature" and views.has(ev["target_uid"]):
+		return views[ev["target_uid"]].position
+	return hero_anchor(game.across(ev["p"], ev["lane"])[0])
+
+
+## What shakes when the player of `side` is damaged.
+func _damaged_control(side: int) -> Control:
+	return hero_ui[_panel_key(side)]["panel"]
+
+
 ## The hero panel of a seat: "bottom" for the viewer's side (2 на 2: team), "top" for the other.
 func _panel_key(side: int) -> String:
 	if teams:
@@ -2631,7 +2643,7 @@ func _draw_actions() -> void:
 	for lane in LANES:
 		var n: int = game.lane_actions(game.turn_player, lane)
 		if n > 0:
-			extra += "  +%d → зона %d" % [n, lane + 1]
+			extra += "  +%d → зона %d" % [n, game.display_lane_number(lane)]
 	if extra != "" and game.phase == "main":
 		actions_widget.draw_string(WoodUI.REGULAR, Vector2(x0 + total * 44, 32), extra, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, UI.ORANGE)
 
@@ -4762,9 +4774,9 @@ func _draw_decor() -> void:
 		for side in sides:
 			for lane in LANES:
 				decor.draw_set_transform(land_pos(side, lane), _land_rot(side, lane))
-				decor.draw_string_outline(font, Vector2(-30, 12), str(lane + 1), HORIZONTAL_ALIGNMENT_CENTER, 60, 34, 6,
+				decor.draw_string_outline(font, Vector2(-30, 12), str(game.display_lane_number(lane)), HORIZONTAL_ALIGNMENT_CENTER, 60, 34, 6,
 					Color(0, 0, 0, 0.5))
-				decor.draw_string(font, Vector2(-30, 12), str(lane + 1), HORIZONTAL_ALIGNMENT_CENTER, 60, 34,
+				decor.draw_string(font, Vector2(-30, 12), str(game.display_lane_number(lane)), HORIZONTAL_ALIGNMENT_CENTER, 60, 34,
 					Color(1, 1, 1, 0.55))
 				decor.draw_set_transform(Vector2.ZERO, 0.0)
 	else:
@@ -4958,7 +4970,7 @@ func play(ev: Dictionary) -> void:
 			UI.float_text(hud, pos + Vector2(180, -20), "−%d" % amount, Color(1.0, 0.3, 0.25), 76 + mini(amount, 10) * 3, 110.0, 1.1)
 			UI.burst(hud, pos, Color(1.0, 0.3, 0.25), 20 + amount * 3, 520.0, 10.0)
 			var ui: Dictionary = hero_ui[_panel_key(ev["p"])]
-			_shake_panel(ui["panel"])
+			_shake_panel(_damaged_control(ev["p"]))
 			shake_screen(0.25 + amount * 0.05)
 			UI.sfx("big_hit" if amount >= 4 else "hit")
 			if amount >= 2:
@@ -4968,9 +4980,7 @@ func play(ev: Dictionary) -> void:
 		"attack":
 			if v != null:
 				var home: Vector2 = v.target_pos
-				var to: Vector2 = hero_anchor(game.across(ev["p"], ev["lane"])[0])
-				if ev["target"] == "creature" and views.has(ev["target_uid"]):
-					to = views[ev["target_uid"]].position
+				var to := _attack_point(ev)
 				v.z_index = 120
 				v.follow_speed = 24.0
 				v.lift = 1.0

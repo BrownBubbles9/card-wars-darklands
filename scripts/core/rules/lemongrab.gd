@@ -152,7 +152,7 @@ func act_silo_of_freedom(_c, p, _kind, lane) -> void:
 	for t in CardDB.land_types():
 		types.append(t)
 		names.append(CardDB.land_name(t))
-	var pick = await g.pick_option(p, names, "Амбар свободы: какой станет твоя земля в зоне %d?" % (lane + 1))
+	var pick = await g.pick_option(p, names, "Амбар свободы: какой станет твоя земля в зоне %d?" % g.display_lane_number(lane))
 	var i := names.find(pick)
 	if i >= 0:
 		await g.set_land_override(p, lane, types[i], p)

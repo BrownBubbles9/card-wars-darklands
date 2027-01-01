@@ -1,8 +1,9 @@
 extends RefCounted
-## DarkLands local setup: two standard hero loadouts, an overlord, and a difficulty.
+## DarkLands local setup: two hero loadouts (base or custom), an overlord, and a difficulty.
 
 const Main = preload("res://scripts/ui/main.gd")
 const DarkGame = preload("res://scripts/darklands/darklands_game.gd")
+const DarkCustomSetup = preload("res://scripts/darklands/darklands_custom_setup.gd")
 const CardDB = preload("res://scripts/core/card_db.gd")
 const UI = preload("res://scripts/ui/ui_kit.gd")
 const WoodUI = preload("res://scripts/ui/wood_ui.gd")
@@ -97,7 +98,7 @@ func show_setup(heroes: Array) -> void:
 	back.pressed.connect(func():
 		m._close_overlay(root)
 		m.show_hero_select("darklands"))
-	var prepare := WoodUI.button("Подготовить тестовую партию", WoodUI.GO, 24,
+	var prepare := WoodUI.button("Подготовить партию", WoodUI.GO, 24,
 		Vector2(340, Phone.TOUCH if Phone.active else 58))
 	buttons.add_child(prepare)
 	prepare.set_meta("kn_primary", true)
@@ -105,9 +106,6 @@ func show_setup(heroes: Array) -> void:
 		prepare.disabled = true
 		await _prepare_game(root, heroes, catalog, String(overlord_select.get_item_metadata(overlord_select.selected)),
 			String(difficulty_select.get_item_metadata(difficulty_select.selected))))
-
-	m._fill_screen(root, content)
-	m._pop_in(content)
 
 
 func _choice_row(title: String, option: OptionButton) -> Control:
@@ -125,18 +123,18 @@ func _hero_summary(heroes: Array) -> String:
 	var lines := PackedStringArray()
 	for i in heroes.size():
 		var pick: String = heroes[i]
+		var deck_id: String = CardDB.loadout_deck(pick)
 		var hero: Dictionary = CardDB.hero_card(CardDB.loadout_card(pick))
-		var deck: Dictionary = CardDB.hero(CardDB.loadout_deck(pick))
-		lines.append("Герой %d: %s · колода %s" % [i + 1, hero["name"], deck["name"]])
+		var deck: Dictionary = CardDB.hero(deck_id)
+		var deck_type: String = "Базовая" if not CardDB.is_custom(deck_id) else "Кастомная"
+		lines.append("Герой %d: %s · %s (%s)" % [i + 1, hero["name"], deck["name"], deck_type])
 	return "\n".join(lines)
 
 
 func _validate_heroes(heroes: Array) -> String:
-	if heroes.size() != 2:
-		return "Для DarkLands нужны ровно два героя."
-	for pick: String in heroes:
-		if not CardDB.valid_loadout(pick) or CardDB.is_custom(CardDB.loadout_deck(pick)):
-			return "Выберите для обоих героев стандартные базовые колоды."
+	var issues := DarkCustomSetup.validate_heroes(heroes)
+	if not issues.is_empty():
+		return "\n".join(issues)
 	return ""
 
 
@@ -179,11 +177,6 @@ func _prepare_game(root: Control, heroes: Array, catalog: Dictionary, overlord_i
 	m.darklands_game = DarkGame.new()
 	m.darklands_game.setup_darklands(heroes, randi())
 	m.darklands_game.configure_overlord(catalog, overlord_id, difficulty_id)
-	await m.darklands_game.begin_invasion()
-	if m.darklands_game.phase != "main":
-		m._close_overlay(root)
-		_show_error("Начальное вторжение завершилось до начала планирования. Проверьте журнал и настройки партии.")
-		return
 	m._last_heroes = heroes.duplicate()
 	m.darklands_setup = {
 		"heroes": heroes.duplicate(),
@@ -198,24 +191,17 @@ func _show_prepared(catalog: Dictionary) -> void:
 	var game = m.darklands_game
 	var overlord: Dictionary = _by_id(catalog["overlords"], String(m.darklands_setup["overlord"]))
 	var difficulty: Dictionary = _by_id(catalog["difficulty_cards"], String(m.darklands_setup["difficulty"]))
-	var lanes := PackedStringArray()
-	for lane in game.LANES:
-		var creature = game.dark_lanes[lane]
-		lanes.append("%s: %s" % [
-			["Ров", "Дорога", "Лес", "Портал"][lane],
-			"пусто" if creature == null else creature.card_name(),
-		])
-	var text := "%s\nСложность: %s\nПовелитель: %s (%d HP)\nГерои: %d и %d HP\n\n%s\n\n" \
+	var text := "%s\nСложность: %s\nПовелитель: %s (%d HP)\nГерои: %d и %d HP\n\n" \
 		% [_hero_summary(m.darklands_setup["heroes"]), difficulty["name"], overlord["name"],
-			game.players[2].hp, game.players[0].hp, game.players[1].hp, "\n".join(lanes)]
-	text += "Начальное вторжение завершено. Перейдите к столу, чтобы проверить совместное планирование."
+			game.players[2].hp, game.players[0].hp, game.players[1].hp]
+	text += "Начальное вторжение начнётся за столом. Вы управляете обоими героями."
 	var root := m._message_overlay("DarkLands подготовлена", text)
 	var buttons: CenterContainer = root.get_meta("box")
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 12)
 	buttons.add_child(row)
-	var start := WoodUI.button("Начать игровой тест", WoodUI.GO, 22,
+	var start := WoodUI.button("Начать партию", WoodUI.GO, 22,
 		Vector2(280, Phone.TOUCH if Phone.active else 56))
 	row.add_child(start)
 	start.pressed.connect(func():

@@ -1,15 +1,15 @@
 extends SceneTree
 
-const MainScene = preload("res://scenes/main.tscn")
 const CardDB = preload("res://scripts/core/card_db.gd")
 const CardView = preload("res://scripts/ui/card_view.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
+const DarkGame = preload("res://scripts/darklands/darklands_game.gd")
 
 var failures := 0
 
 
 func _initialize() -> void:
-	var main = MainScene.instantiate()
+	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	_run.call_deferred(main)
 
@@ -74,10 +74,26 @@ func _run(main) -> void:
 			details_found = label.text.contains("Барьер: 2") and label.text.contains("Угроза:")
 			break
 	_check(details_found, "difficulty details show the configured barrier and threat HP")
+	var dialog: Node = options[1].get_parent()
+	while not dialog is PanelContainer:
+		dialog = dialog.get_parent()
+	await create_timer(0.4).timeout
+	var dialog_rect: Rect2 = dialog.get_global_rect()
+	var stays_put := true
+	for index in [3, difficulty_index]:
+		options[1].select(index)
+		options[1].item_selected.emit(index)
+		for _frame in 3:
+			await process_frame
+		var selector_rect: Rect2 = options[1].get_global_rect()
+		stays_put = stays_put and (dialog as Control).get_global_rect().encloses(selector_rect) \
+			and absf((dialog as Control).get_global_rect().get_center().y
+				- dialog_rect.get_center().y) < 2.0
+	_check(stays_put, "changing the difficulty keeps the setup window in place")
 
 	var prepare: Button
 	for button: Button in main.overlay.find_children("*", "Button", true, false):
-		if button.text == "Подготовить тестовую партию":
+		if button.text == "Подготовить партию":
 			prepare = button
 			break
 	_check(prepare != null, "setup provides a prepare action")
@@ -88,16 +104,19 @@ func _run(main) -> void:
 
 	for _frame in 600:
 		await process_frame
-		if main.darklands_game != null and main.darklands_game.phase == "main":
+		if main.darklands_game != null and main.darklands_game.phase == "setup":
 			break
-	_check(main.darklands_game != null and main.darklands_game.phase == "main",
-		"selected setup initializes the first invasion and planning phase")
+	_check(main.darklands_game != null and main.darklands_game.phase == "setup",
+		"selected setup waits for the board before the first invasion")
 	_check(main.darklands_setup.get("overlord", "") == "crushasaurus"
 		and main.darklands_setup.get("difficulty", "") == "tough_guys",
 		"selected overlord and difficulty are retained")
+	_check(not main.overlay.find_children("*", "Label", true, false)
+		.any(func(label: Label): return label.text.contains("пусто")),
+		"the prepared window does not list empty lanes")
 	var launch: Button
 	for button: Button in main.overlay.find_children("*", "Button", true, false):
-		if button.text == "Начать игровой тест":
+		if button.text == "Начать партию":
 			launch = button
 			break
 	_check(launch != null, "prepared game offers a playable table")
@@ -109,23 +128,35 @@ func _run(main) -> void:
 		await process_frame
 		if main.darklands_board != null:
 			break
+	if main.darklands_board != null:
+		await _wait_board_idle(main.darklands_board)
+		_check(main.darklands_game.phase == "main",
+			"the initial invasion resolves on the board before planning")
+		_check(main.darklands_game.chooser == main.darklands_board
+			and main.darklands_game.animator == main.darklands_board,
+			"the board receives game choices and events")
+		_check(main.darklands_game.players[2].name != "Повелитель"
+			and not main.darklands_board._log_lines.is_empty(),
+			"the selected overlord and initial events are visible")
+		_check(main.darklands_board._choice_label({"p": 0, "lane": 3}, "lane").ends_with(" 1")
+			and main.darklands_board._choice_label({"p": 0, "lane": 0}, "lane").ends_with(" 4"),
+			"lane choices number the Portal first and the Moat fourth")
 	_check(main.darklands_board != null and main.game == main.darklands_game,
 		"playable table is attached to the prepared game")
 	if main.darklands_board != null:
 		var board_art: TextureRect = main.darklands_board.find_child(
 			"DarklandsBoardArt", true, false)
 		var board_art_is_full_background: bool = board_art != null and board_art.texture != null \
-			and board_art.size.x > main.darklands_board.FIELD_SIZE.x \
+			and board_art.position.y < main.darklands_board.DARK_ROW_Y \
 			and is_equal_approx(board_art.size.x / board_art.size.y,
 				float(board_art.texture.get_width()) / board_art.texture.get_height())
 		_check(board_art_is_full_background,
-			"the DarkLands tablet fills the table background without distorting")
+			"the DarkLands tablet backs the central row without distorting")
 		var field: Control = main.darklands_board.find_child("DarklandsField", true, false)
 		var tablet_fits_field: bool = board_art != null and field != null \
-			and main.darklands_board._zoom < 1.0 \
-			and is_equal_approx(main.darklands_board.world.scale.x,
-				main.darklands_board._zoom) \
-			and main.darklands_board._zoom * board_art.size.x <= field.size.x + 0.1 \
+			and is_equal_approx(main.darklands_board._zoom, 1.0) \
+			and board_art.position.x >= 0.0 \
+			and board_art.position.x + board_art.size.x <= field.size.x + 0.1 \
 			and field.clip_contents
 		_check(tablet_fits_field,
 			"the whole tablet, including its right-side pile spaces, fits the initial view")
@@ -158,47 +189,39 @@ func _run(main) -> void:
 		_check(hand_is_horizontal,
 			"hand uses the shared CardView fan instead of a separate card-button layer")
 		var army_stock_visible := false
-		for label: Label in main.darklands_board.find_children("*", "Label", true, false):
-			army_stock_visible = army_stock_visible or (
-				label.text.contains("Армия") and label.text.contains("Теневые"))
-		_check(army_stock_visible, "overlord panel shows remaining enemy reserves")
-		var cooperative_field: bool = not main.darklands_board.tri \
-			and main.darklands_board._panel_seats("bottom") == [0, 1] \
-			and main.darklands_board._panel_seats("top") == [2, 2]
+		var labels: Array = main.darklands_board.find_children("*", "Label", true, false)
+		for label: Label in labels:
+			army_stock_visible = army_stock_visible or label.text.begins_with("Армия: ")
+		_check(army_stock_visible, "the tablet shows the remaining enemy reserves")
+		var duel_panels: bool = not main.darklands_board.tri \
+			and main.darklands_board._panel_seats("bottom") == [0] \
+			and main.darklands_board._panel_seats("top") == [1]
+		var cooperative_field: bool = duel_panels
 		for lane in main.darklands_game.LANES:
 			var hero_left: Vector2 = main.darklands_board.land_pos(0, lane)
 			var hero_right: Vector2 = main.darklands_board.land_pos(1, lane)
 			var overlord: Vector2 = main.darklands_board.land_pos(2, lane)
 			cooperative_field = cooperative_field \
-				and is_equal_approx(hero_left.y, hero_right.y) \
-				and is_equal_approx(overlord.x, (hero_left.x + hero_right.x) * 0.5) \
-				and overlord.y < hero_left.y
+				and is_equal_approx(hero_left.x, hero_right.x) \
+				and is_equal_approx(overlord.x, hero_left.x) \
+				and hero_right.y < overlord.y and overlord.y < hero_left.y
 		var hero_land_size: Vector2 = main.darklands_board._land_shape(0, 0)["s"]
 		var dark_land_size: Vector2 = main.darklands_board._land_shape(2, 0)["s"]
-		var dark_land_spans_hero_pair := is_equal_approx(
-			dark_land_size.x, hero_land_size.x * 2.0) \
-			and is_equal_approx(dark_land_size.y, hero_land_size.y * 2.0)
+		var dark_land_spans_hero_pair := dark_land_size == hero_land_size
 		var dark_land_on_tablet: bool = board_art != null \
-			and main.darklands_board.land_pos(2, 0).y - dark_land_size.y * 0.5 >= -3.0 \
-			and main.darklands_board.land_pos(2, 0).y + dark_land_size.y * 0.5 \
-				<= board_art.size.y + 3.0
-		var dark_land_images_upright_and_ordered := true
+			and board_art.position.y < main.darklands_board.land_pos(2, 0).y \
+			and main.darklands_board.land_pos(2, 0).y < board_art.position.y + board_art.size.y
+		var dark_lands_come_from_the_tablet := true
 		for lane in main.darklands_game.LANES:
-			var dark_land_sprite: Sprite2D = main.darklands_board.land_sprites[2][lane]
-			dark_land_images_upright_and_ordered = dark_land_images_upright_and_ordered \
-				and is_equal_approx(dark_land_sprite.rotation, 0.0) \
-				and is_equal_approx(dark_land_sprite.position.x,
-					main.darklands_board.DARK_LANE_X[lane]) \
-				and dark_land_sprite.texture.resource_path.ends_with(
-					main.darklands_board.LAND_IMAGES[lane])
+			dark_lands_come_from_the_tablet = dark_lands_come_from_the_tablet \
+				and not main.darklands_board.land_sprites[2][lane].visible \
+				and is_equal_approx(main.darklands_board.DARK_LANE_X[lane],
+					board_art.position.x + main.darklands_board.DARK_SLOT_X[lane]
+						* board_art.size.x / board_art.texture.get_width())
 		for lane in range(1, main.darklands_game.LANES):
-			dark_land_images_upright_and_ordered = dark_land_images_upright_and_ordered \
+			dark_lands_come_from_the_tablet = dark_lands_come_from_the_tablet \
 				and main.darklands_board.DARK_LANE_X[lane - 1] \
 					> main.darklands_board.DARK_LANE_X[lane]
-		var hero_land_y: float = main.darklands_board.land_pos(0, 0).y
-		var dark_land_y: float = main.darklands_board.land_pos(2, 0).y
-		var lands_touch := is_equal_approx(hero_land_y - dark_land_y,
-			(dark_land_size.y + hero_land_size.y) * 0.5)
 		var overlord_creatures_scaled := false
 		for lane in main.darklands_game.LANES:
 			var overlord_creature = main.darklands_game.players[2].creatures[lane]
@@ -213,13 +236,13 @@ func _run(main) -> void:
 		var overlord_panel: Dictionary = main.darklands_board.hero_ui["top"]
 		var teams_presented_correctly: bool = hero_panel["name"].text \
 			== main.darklands_game.players[0].name \
-			and hero_panel["name2"].text == main.darklands_game.players[1].name \
-			and overlord_panel["name"].text == main.darklands_game.players[2].name \
-			and not overlord_panel["name2"].visible
+			and overlord_panel["name"].text == main.darklands_game.players[1].name \
+			and overlord_panel["portrait"].visible and not overlord_panel["name2"].visible \
+			and overlord_panel["hp"].visible and not hero_panel["portrait2"].visible
 		var overlord_card: TextureRect = main.darklands_board.find_child(
 			"DarklandsOverlordCard", true, false)
 		var overlord_art_is_visible: bool = overlord_card != null and overlord_card.visible \
-			and not overlord_panel["portrait"].visible \
+			and overlord_card.position.x < main.darklands_board.land_pos(2, 3).x \
 			and is_equal_approx(overlord_card.rotation, 0.0) \
 			and overlord_card.texture != null \
 			and overlord_card.texture.resource_path \
@@ -228,18 +251,37 @@ func _run(main) -> void:
 			and main.darklands_board.main_button.position.x >= 1500 \
 			and main.darklands_board.draw_button.position.x >= 1500
 		_check(cooperative_field and field != null,
-			"each lane places both allied heroes together opposite the Overlord")
+			"each lane aligns the ally, DarkLand and active hero in three rows")
 		_check(dark_land_spans_hero_pair,
-			"the DarkLand scales proportionally to span both allied lands")
+			"the DarkLand has the same slot size as the heroes' lands")
 		_check(dark_land_on_tablet,
-			"the enlarged DarkLands now sit within the tablet instead of below it")
-		_check(dark_land_images_upright_and_ordered,
-			"DarkLand images face the heroes and match the tablet's reversed lane order")
-		_check(lands_touch, "hero lands meet the DarkLands without a gap")
+			"the DarkLands row sits on the tablet")
+		_check(dark_lands_come_from_the_tablet,
+			"lanes sit on the tablet's own lands, with no land cards laid over them")
 		_check(overlord_creatures_scaled,
-			"Overlord creatures scale with the enlarged DarkLands")
+			"Overlord creatures scale with the DarkLands")
 		_check(teams_presented_correctly,
-			"the status panels group the allied heroes against the solo Overlord")
+			"the status panels show one hero each, like a game for two")
+		var player_hit: Vector2 = main.darklands_board._attack_point(
+			{"p": 2, "lane": 1, "target": "player", "target_player": 1})
+		_check(player_hit == main.darklands_board.land_pos(1, 1),
+			"an attack on an undefended hero goes into that hero's empty land")
+		var enemy = main.darklands_game._make_card("evil_eye", 2)
+		main.darklands_game.dark_lanes[2] = enemy
+		main.darklands_board.sync()
+		var creature_hit: Vector2 = main.darklands_board._attack_point(
+			{"p": 0, "lane": 2, "target": "creature", "target_uid": enemy.uid})
+		_check(main.darklands_board.views.has(enemy.uid)
+			and creature_hit == main.darklands_board.views[enemy.uid].position,
+			"an attack on a creature goes to the land where that creature stands")
+		main.darklands_game.dark_lanes[2] = null
+		main.darklands_board.sync()
+		var rules_button: Button = main.darklands_board.find_child("DarklandsRulesButton", true, false)
+		rules_button.pressed.emit()
+		var rules_open: bool = main.darklands_board._rules_overlay != null
+		main.darklands_board._close_mode_rules()
+		_check(rules_open and main.darklands_board._rules_overlay == null,
+			"the mode rules button opens and closes the rules")
 		_check(overlord_art_is_visible,
 			"the Overlord card occupies its marked tablet spot instead of the right-side portrait")
 		main.darklands_board._hover_hero = 2
@@ -489,12 +531,29 @@ func _run(main) -> void:
 			"DarklandsSwitchHero", true, false)
 		_check(second_hero != null, "table can switch control to the allied hero")
 		if second_hero != null:
+			var first_land: Vector2 = main.darklands_board.land_pos(0, 0)
+			var second_land: Vector2 = main.darklands_board.land_pos(1, 0)
 			second_hero.pressed.emit()
 			for _frame in 30:
 				await process_frame
 				if main.darklands_game.turn_player == 1:
 					break
 			_check(main.darklands_game.turn_player == 1, "hero switching follows the game command")
+			var hand_swapped: bool = main.darklands_board.viewer == 1
+			for card in main.darklands_game.players[1].hand:
+				hand_swapped = hand_swapped \
+					and main.darklands_board.views[card.uid].target_pos.y > 850.0
+			_check(hand_swapped, "switching heroes brings the other hand down at once")
+			_check(main.darklands_board.land_pos(0, 0) == first_land
+				and main.darklands_board.land_pos(1, 0) == second_land,
+				"switching heroes leaves both rows of lands where they are")
+			main.darklands_game.phase = "attack"
+			main.darklands_game.turn_player = 0
+			main.darklands_board._refresh()
+			_check(main.darklands_board.viewer == 1, "attacks do not change the shown hand")
+			main.darklands_game.phase = "main"
+			main.darklands_game.turn_player = 1
+			main.darklands_board._refresh()
 			var draw: Button
 			for button: Button in main.darklands_board.find_children("*", "Button", true, false):
 				if button.text == "Взять карту":
@@ -600,8 +659,77 @@ func _run(main) -> void:
 							break
 					_check(main.darklands_game.phase == "main"
 						and main.darklands_game.turn_number > 1,
-						"both confirmations resolve the round and begin the next invasion")
+						"both confirmations resolve the round and begin the next invasion (phase=%s, round=%d, busy=%s)"
+						% [main.darklands_game.phase, main.darklands_game.turn_number, main.darklands_board._busy])
+	await _test_initial_choice(main)
 	await _finish(main)
+
+
+func _test_initial_choice(main) -> void:
+	var game = DarkGame.new()
+	game.setup_darklands(["finn@huntress_wizard", "jake"], 7)
+	var catalog: Dictionary = JSON.parse_string(
+		FileAccess.get_file_as_string("res://data/darklands.json"))
+	game.configure_overlord(catalog, "captain_ratbeard", "novices")
+	main.darklands_game = game
+	main.start_darklands_game()
+	var board = main.darklands_board
+	var popup: Node
+	for _frame in 600:
+		await process_frame
+		popup = board.find_child("DarklandsChoice", true, false)
+		if popup != null:
+			break
+	var choices: Array = [] if popup == null else popup.find_children("*", "Button", true, false)
+	_check(choices.size() > 1 and game.phase == "setup",
+		"an initial hero choice waits for the player before invasion")
+	if choices.size() > 1:
+		var selected: String = choices[1].text
+		choices[1].pressed.emit()
+		await _wait_board_idle(board)
+		_check(game.players[0].hero_state.get("word", "") == selected and game.phase == "main",
+			"the initial choice uses the player's selected option")
+
+	board.play({"type": "barrier_reveal", "id": "medicine_barrier"})
+	await process_frame
+	var barrier: Node = board.find_child("DarklandsBarrierReveal", true, false)
+	var image: TextureRect = null if barrier == null else barrier.find_child(
+		"DarklandsBarrierCard", true, false)
+	_check(image != null and image.texture != null,
+		"an activated barrier shows its actual card")
+	board._request_curse_continue()
+	await create_timer(0.5).timeout
+	game.players[2].hp = 0
+	await game._check_state()
+	board._refresh()
+	await process_frame
+	var victory := false
+	for label: Label in main.overlay.find_children("*", "Label", true, false):
+		victory = victory or label.text.contains("Герои победили")
+	_check(game.phase == "over" and victory,
+		"defeating the overlord opens the heroes' victory screen")
+	for button: Button in main.overlay.find_children("*", "Button", true, false):
+		if button.text == "Посмотреть поле":
+			button.pressed.emit()
+			break
+	await create_timer(0.3).timeout
+
+	var loss = DarkGame.new()
+	loss.setup_darklands(["finn", "jake"], 8)
+	loss.configure_overlord(catalog, "captain_ratbeard", "novices")
+	main.darklands_game = loss
+	main.start_darklands_game()
+	board = main.darklands_board
+	await _wait_board_idle(board)
+	loss.players[0].hp = 0
+	await loss._check_state()
+	board._refresh()
+	await process_frame
+	var defeat := false
+	for label: Label in main.overlay.find_children("*", "Label", true, false):
+		defeat = defeat or label.text.contains("Повелитель победил")
+	_check(loss.phase == "over" and defeat,
+		"losing a hero opens the defeat screen")
 
 
 func _select_option(option: OptionButton, id: String) -> int:
@@ -613,6 +741,7 @@ func _select_option(option: OptionButton, id: String) -> int:
 
 
 func _wait_board_idle(board: Control) -> void:
+	var choice_waited := false
 	for _frame in 3600:
 		if not board._busy:
 			return
@@ -622,8 +751,17 @@ func _wait_board_idle(board: Control) -> void:
 			if not choices.is_empty():
 				(choices[0] as Button).pressed.emit()
 		var curse_popup: Node = board.find_child("DarklandsCurseReveal", true, false)
-		if curse_popup != null:
+		var barrier_popup: Node = board.find_child("DarklandsBarrierReveal", true, false)
+		if curse_popup != null or barrier_popup != null:
 			board._request_curse_continue()
+		if board._choice != null and not board._choice["options"].is_empty():
+			if choice_waited:
+				board._resolve_choice(board._choice["options"][0])
+				choice_waited = false
+			else:
+				choice_waited = true
+		else:
+			choice_waited = false
 		await process_frame
 
 

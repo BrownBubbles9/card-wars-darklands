@@ -12,12 +12,26 @@ const FIELD_SIZE := Vector2(1500, 1080)
 const LANE_TOP := 272.0
 const LANE_WIDTH := 350.0
 const LANE_GAP := 15.0
-const DARKLANDS_BOARD_WIDTH := 2048.0
-const DARK_LANE_X := [1360.0, 1120.0, 880.0, 640.0]
-const DARK_LAND_Y := 200.0
-const HERO_LAND_DX := 64.0
-const DARK_LAND_SCALE := 2.0
-const DARKLANDS_MIN_ZOOM := 0.5
+const DARK_LAND_SCALE := 1.0
+# The tablet fills the field; every position on it is given in pixels of its 2400x454 picture.
+const TABLET_POS := Vector2(5.0, 262.0)
+const TABLET_SCALE := 1552.0 / 2400.0
+const TABLET_SLOT_Y := 227.0
+const TABLET_SLOT_SIZE := Vector2(262.0, 378.0)
+const OVERLORD_SLOT_X := 154.0
+const DARK_SLOT_X := [1594.0, 1331.0, 1068.0, 806.0]
+const DARK_LANE_X := [
+	TABLET_POS.x + 1594.0 * TABLET_SCALE, TABLET_POS.x + 1331.0 * TABLET_SCALE,
+	TABLET_POS.x + 1068.0 * TABLET_SCALE, TABLET_POS.x + 806.0 * TABLET_SCALE,
+]
+const DARK_ROW_Y := TABLET_POS.y + TABLET_SLOT_Y * TABLET_SCALE
+const PILE_SLOT_X := {"curses": 385.0, "army": 575.0, "barriers": 1822.0,
+	"darklings": 2016.0, "discard": 2210.0}
+# Each hero keeps their own side of the table: hero 0 below, hero 1 above.
+const HERO_ROW_Y := [690.0, 140.0]
+const DECK_X := 1190.0
+const DISCARD_X := 1290.0
+const IDLE_HAND_X := 1460.0
 static var _art_cache: Dictionary = {}
 static var _overlord_art_paths: Dictionary = {}
 static var _overlord_art_loaded := false
@@ -44,6 +58,37 @@ var _overlord_card_hovered := false
 var _switch_hero_button: Button
 var _threat_label: Label
 var _guidance_label: Label
+var _overlord_hp_bar: ProgressBar
+var _overlord_name_label: Label
+var _overlord_signature_label: Label
+var _rules_overlay: ColorRect
+
+const MODE_RULES := """[b]Тёмные земли[/b] — кооператив: два героя вместе против Повелителя.
+
+[b]Цель.[/b] Снизьте жизни Повелителя с 99 до 0. Поражение — если у любого героя закончились жизни (у каждого 25) или тёмное существо прошло за Ров, когда барьеров не осталось.
+
+[b]Раунд.[/b]
+1. [b]Вторжение.[/b] Существа Повелителя продвигаются ко Рву, затем из Армии на Портал выходит новое. Прорыв открывает Барьер.
+2. [b]Планирование.[/b] Оба героя одновременно: карты поднимаются, каждый бесплатно берёт 1 карту и получает 2 действия. Можно флюпать.
+3. [b]Проклятие.[/b] Открывается верхнее проклятие и действует до конца раунда.
+4. [b]Бой.[/b] Порядок атак не выбирается: Ров → Дорога → Лес → Портал. Удары на линии одновременны.
+
+[b]Бой на линии.[/b] Тёмное существо бьёт полной силой по существам обоих героев. Герой без существа на этой линии получает урон сам. Существо героя напротив пустой тёмной земли бьёт по Повелителю. Если на одной линии одновременно погибли бы и Повелитель, и герой, побеждают игроки. Эффекты конца хода срабатывают после Портала.
+
+[b]Рука Повелителя.[/b] Руки у него нет: он не берёт и не сбрасывает карты из руки, размер руки всегда 0.
+
+[b]Свойства.[/b]
+• [b]Защита X[/b] — предотвращает следующие X урона, пропадает в конце раунда.
+• [b]Угроза[/b] и [b]Грозная угроза[/b] — усиления Повелителя при низких жизнях; Грозная угроза включает обычную.
+• [b]Огонь[/b] — жетоны урона: тёмная сторона горит на Вторжении, игроки — на Планировании.
+• [b]Заморозка[/b] на тёмной земле — −3 атаки до её следующего боя (не суммируется).
+• [b]Перевёрнутая тёмная земля[/b] не подвержена проклятиям. Если к новому раунду перевёрнуты все, они переворачиваются обратно.
+
+[b]Сложность[/b] (жизни Повелителя для Угрозы / Грозной угрозы, число барьеров):
+• Новички — 50 / 20, барьеров 3
+• Крутые парни — 60 / 30, барьеров 2
+• Супер крутые парни — 80 / 50, барьеров 2
+• Мифические крутые парни — Угроза всегда / 75, барьер 1"""
 
 signal _curse_continue_requested
 
@@ -62,21 +107,38 @@ func start(dark_game) -> void:
 	tri = true
 	seated = true
 	super.start(dark_game)
+	for line: String in game.log_lines:
+		_add_log(line)
 	_refresh()
 
 
 func play(event: Dictionary) -> void:
 	if event.get("type", "") == "curse_reveal":
 		_refresh()
-		await _show_curse_reveal(String(event.get("id", "")))
+		await _show_card_reveal(String(event.get("id", "")), "curses")
+		return
+	if event.get("type", "") == "barrier_reveal":
+		_refresh()
+		await _show_card_reveal(String(event.get("id", "")), "barriers")
 		return
 	if event.get("type", "") == "phase":
 		await super.play(event)
 		await _show_phase_banner(String(event.get("phase", "")))
 		return
-	if game.turn_player < 2:
-		viewer = game.turn_player
+	# The round start deals both heroes their cards: no "X moves" banner for each in turn.
+	if event.get("type", "") == "turn_start" and game.dark_round_start:
+		if not _opened:
+			_opened = true
+			UI.sfx("intro")
+		sync()
+		return
 	await super.play(event)
+
+
+## Only the hand follows the hero being played; attacks and invasions leave it as it is.
+func _follow_active_hero() -> void:
+	if game.phase == "main" and game.turn_player < 2 and not game.dark_round_start:
+		viewer = game.turn_player
 
 
 func _build_world() -> void:
@@ -85,22 +147,33 @@ func _build_world() -> void:
 	_field.name = "DarklandsField"
 	_world = world
 
+	var surface := Panel.new()
+	surface.name = "DarklandsTableSurface"
+	surface.size = FIELD_VIEW.size
+	var surface_style := StyleBoxFlat.new()
+	surface_style.bg_color = Color(0.09, 0.06, 0.14, 0.92)
+	surface_style.border_color = Color(0.77, 0.62, 0.86, 0.52)
+	surface_style.set_border_width_all(3)
+	surface_style.set_corner_radius_all(24)
+	surface.add_theme_stylebox_override("panel", surface_style)
+	surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	surface.z_index = -14
+	world.add_child(surface)
 	var board_art := TextureRect.new()
 	board_art.name = "DarklandsBoardArt"
-	board_art.position = Vector2.ZERO
+	board_art.position = TABLET_POS
 	board_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	board_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	board_art.texture = _load_art(DARKLANDS_ART + "board/Планшет.png")
 	if board_art.texture != null:
-		board_art.size = Vector2(DARKLANDS_BOARD_WIDTH,
-			DARKLANDS_BOARD_WIDTH * board_art.texture.get_height() / board_art.texture.get_width())
+		board_art.size = Vector2(board_art.texture.get_size()) * TABLET_SCALE
 	board_art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	board_art.z_index = -13
 	world.add_child(board_art)
 	_overlord_board_card = TextureRect.new()
 	_overlord_board_card.name = "DarklandsOverlordCard"
-	_overlord_board_card.position = Vector2(48.0, 72.0)
-	_overlord_board_card.size = Vector2(130.0, 182.0)
+	_overlord_board_card.size = Vector2(150.0, 210.0)
+	_overlord_board_card.position = _tablet_pos(OVERLORD_SLOT_X) - _overlord_board_card.size * 0.5
 	_overlord_board_card.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_overlord_board_card.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_overlord_board_card.material = CardView.SHARP
@@ -121,41 +194,34 @@ func _fit_table() -> void:
 	tri = false
 	seated = true
 	_setup_teams_table()
+	for key in hero_ui:
+		_duel_panel(hero_ui[key])
 	_room_key = ""
 	_apply_room()
 
 
-func _apply_room() -> void:
-	var previous_room_key := _room_key
-	super._apply_room()
-	if game == null or world == null or previous_room_key == _room_key:
-		return
-	_home_zoom = minf(1.0, FIELD_VIEW.size.x / DARKLANDS_BOARD_WIDTH)
-	_home_pan = Vector2.ZERO
-	_set_cam(_home_zoom, _home_pan)
+func _tablet_pos(slot_x: float) -> Vector2:
+	return Vector2(TABLET_POS.x + slot_x * TABLET_SCALE, DARK_ROW_Y)
 
 
 func _center() -> Vector2:
-	return Vector2(875.0, 488.0)
+	return Vector2((DARK_LANE_X[0] + DARK_LANE_X[3]) * 0.5, DARK_ROW_Y)
 
 
 func land_pos(side: int, lane: int) -> Vector2:
-	var x: float = DARK_LANE_X[lane]
-	if side == 0:
-		x -= HERO_LAND_DX
-	elif side == 1:
-		x += HERO_LAND_DX
-	var y := DARK_LAND_Y
-	if side != 2:
-		y += _tile_size().y * 1.5
-	return Vector2(x, y)
+	return Vector2(DARK_LANE_X[lane], HERO_ROW_Y[side] if side < 2 else DARK_ROW_Y)
 
 
 func _land_shape(side: int, lane: int) -> Dictionary:
-	var size := _tile_size()
-	if side == 2:
-		size *= 2.0
-	return _shape(land_pos(side, lane), size, _land_rot(side, lane))
+	return _shape(land_pos(side, lane), _tile_size(), _land_rot(side, lane))
+
+
+func _tile_scale() -> float:
+	return 0.4
+
+
+func _across_dir(side: int, _lane: int) -> Vector2:
+	return Vector2.DOWN if side == 1 else Vector2.UP
 
 
 func _land_rot(side: int, _lane: int) -> float:
@@ -175,23 +241,42 @@ func _choice_lane_shape(option: Dictionary) -> Dictionary:
 
 
 func deck_pos(side: int) -> Vector2:
-	if side == 0:
-		return Vector2(145.0, 820.0)
-	if side == 1:
-		return Vector2(270.0, 820.0)
-	return Vector2(755.0, 74.0)
+	if side < 2:
+		return Vector2(DECK_X, HERO_ROW_Y[side])
+	return _tablet_pos(PILE_SLOT_X["army"])
 
 
 func discard_pos(side: int) -> Vector2:
-	if side == 0:
-		return Vector2(145.0, 980.0)
-	if side == 1:
-		return Vector2(270.0, 980.0)
-	return Vector2(960.0, 74.0)
+	if side < 2:
+		return Vector2(DISCARD_X, HERO_ROW_Y[side])
+	return _tablet_pos(PILE_SLOT_X["discard"])
 
 
 func _panel_seats(key: String) -> Array:
-	return [viewer, 1 - viewer] if key == "bottom" else [2, 2]
+	return [0] if key == "bottom" else [1]
+
+
+## Each hero's panel is on the same side of the table as their lands.
+func _panel_key(side: int) -> String:
+	return "bottom" if side == 0 else "top"
+
+
+## The Overlord has no panel: his card on the tablet stands for him.
+func hero_anchor(side: int) -> Vector2:
+	if side == 2:
+		return _overlord_board_card.position + _overlord_board_card.size * 0.5
+	return super.hero_anchor(side)
+
+
+func _damaged_control(side: int) -> Control:
+	return _overlord_board_card if side == 2 else super._damaged_control(side)
+
+
+## An attack on a player goes along its own lane into the empty land across.
+func _attack_point(ev: Dictionary) -> Vector2:
+	if ev["target"] == "player":
+		return land_pos(ev["target_player"], ev["lane"])
+	return super._attack_point(ev)
 
 
 func _seat_hand_layout(side: int, i: int, n: int) -> Array:
@@ -200,10 +285,10 @@ func _seat_hand_layout(side: int, i: int, n: int) -> Array:
 	if side == viewer:
 		return [Vector2(795.0 + _screen_dx + dx, 984.0 + pow(dx / 420.0, 2.0) * 46.0),
 			dx * 0.00075]
-	var mate_spacing := minf(24.0, 220.0 / maxf(float(n), 1.0))
+	var mate_spacing := minf(18.0, 110.0 / maxf(float(n), 1.0))
 	var mate_dx := (float(i) - (float(n) - 1.0) * 0.5) * mate_spacing
-	var mate_x := 1430.0 if side < 2 else 250.0
-	return [Vector2(mate_x + mate_dx, 145.0), mate_dx * 0.004]
+	var mate_y: float = HERO_ROW_Y[side] if side < 2 else DARK_ROW_Y
+	return [Vector2(IDLE_HAND_X + mate_dx, mate_y), mate_dx * 0.004]
 
 
 func _draw_table_bg() -> void:
@@ -211,6 +296,8 @@ func _draw_table_bg() -> void:
 
 
 func sync() -> void:
+	if game != null:
+		_follow_active_hero()
 	super.sync()
 	if game == null:
 		return
@@ -233,15 +320,8 @@ func _update_lands() -> void:
 			sprite.position = land_pos(side, lane)
 			sprite.rotation = _land_rot(side, lane)
 			if side == 2:
-				var path := "%slands/%s" % [DARKLANDS_ART, LAND_IMAGES[lane]]
-				if not _art_cache.has(path):
-					_art_cache[path] = _load_art(path)
-				sprite.texture = _art_cache[path]
-				if sprite.texture == null:
-					sprite.visible = false
-					continue
-				var scale := _tile_scale() * 360.0 / sprite.texture.get_width()
-				sprite.scale = Vector2.ONE * scale * 2.0
+				# The Dark Lands are painted on the tablet itself.
+				sprite.visible = false
 				continue
 
 			var land: Dictionary = game.players[side].lands[lane]
@@ -255,6 +335,7 @@ func _update_lands() -> void:
 				else:
 					_land_tex[key] = load(land_path)
 			sprite.texture = _land_tex[key]
+			sprite.modulate = Color.WHITE
 			if sprite.texture == null:
 				sprite.visible = false
 				continue
@@ -307,6 +388,19 @@ func _prefetch_cards() -> void:
 
 func _draw_decor() -> void:
 	super._draw_decor()
+	if game == null:
+		return
+	var font: Font = UI.DISPLAY_FONT
+	var slot := TABLET_SLOT_SIZE * TABLET_SCALE
+	for lane in LANES:
+		if not game.players[2].lands[lane]["flipped"]:
+			continue
+		var pos := land_pos(2, lane)
+		decor.draw_rect(Rect2(pos - slot * 0.5, slot), Color(0.0, 0.0, 0.05, 0.55))
+		decor.draw_string_outline(font, pos + Vector2(-85, 100), "ПЕРЕВЁРНУТА",
+			HORIZONTAL_ALIGNMENT_CENTER, 170, 15, 3, Color.BLACK)
+		decor.draw_string(font, pos + Vector2(-85, 100), "ПЕРЕВЁРНУТА",
+			HORIZONTAL_ALIGNMENT_CENTER, 170, 15, UI.CREAM)
 
 
 func _show_preview() -> void:
@@ -342,6 +436,10 @@ func _update_preview() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _rules_overlay != null and not _curse_reveal_active and event.is_action_pressed("ui_cancel"):
+		_close_mode_rules()
+		get_viewport().set_input_as_handled()
+		return
 	if _curse_reveal_active and event is InputEventKey and event.pressed \
 			and not event.echo and event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE]:
 		_request_curse_continue()
@@ -368,26 +466,94 @@ func _create_darklands_hud() -> void:
 
 	_threat_label = WoodUI.label_fixed("", 18, UI.CREAM, 4)
 	_threat_label.name = "DarklandsThreatLabel"
-	_threat_label.position = Vector2(520, 116)
-	_threat_label.size = Vector2(1000, 28)
+	_threat_label.position = Vector2(20, 165)
+	_threat_label.size = Vector2(420, 26)
 	_threat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	world.add_child(_threat_label)
 
 	_guidance_label = WoodUI.label_fixed("", 16, UI.CREAM, 4)
 	_guidance_label.name = "DarklandsGuidance"
-	_guidance_label.position = Vector2(520, 147)
-	_guidance_label.size = Vector2(1000, 34)
+	_guidance_label.position = Vector2(270, 822)
+	_guidance_label.size = Vector2(1030, 34)
 	_guidance_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_guidance_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	world.add_child(_guidance_label)
 
+	_overlord_name_label = WoodUI.label_fixed("", 21, UI.CREAM, 4)
+	_overlord_name_label.name = "DarklandsOverlordName"
+	_overlord_name_label.position = Vector2(20, 20)
+	_overlord_name_label.size = Vector2(420, 30)
+	world.add_child(_overlord_name_label)
+	_overlord_hp_bar = ProgressBar.new()
+	_overlord_hp_bar.name = "DarklandsOverlordHP"
+	_overlord_hp_bar.position = Vector2(20, 56)
+	_overlord_hp_bar.size = Vector2(420, 24)
+	_overlord_hp_bar.max_value = 99
+	_overlord_hp_bar.show_percentage = false
+	_overlord_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	world.add_child(_overlord_hp_bar)
+	_overlord_signature_label = WoodUI.label_fixed("", 15, UI.CREAM, 3)
+	_overlord_signature_label.name = "DarklandsSignature"
+	_overlord_signature_label.position = Vector2(20, 86)
+	_overlord_signature_label.size = Vector2(420, 75)
+	_overlord_signature_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	world.add_child(_overlord_signature_label)
+
+	var rules_button := WoodUI.button_fixed("Правила режима", UI.PURPLE, 22, Vector2(270, 56))
+	rules_button.name = "DarklandsRulesButton"
+	rules_button.position = Vector2(20, 1004)
+	rules_button.pressed.connect(_show_mode_rules)
+	hud.add_child(rules_button)
+
+
+func _show_mode_rules() -> void:
+	if _rules_overlay != null:
+		return
+	_rules_overlay = ColorRect.new()
+	_rules_overlay.name = "DarklandsRules"
+	_rules_overlay.color = Color(0.03, 0.02, 0.07, 0.86)
+	_rules_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_rules_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_rules_overlay.z_index = 200
+	hud.add_child(_rules_overlay)
+
+	var sheet := PanelContainer.new()
+	var paper := WoodUI.paper(WoodUI.PAPER, 0.0, 12)
+	paper.content_margin_left = 24
+	paper.content_margin_right = 14
+	paper.content_margin_top = 14
+	paper.content_margin_bottom = 14
+	sheet.add_theme_stylebox_override("panel", paper)
+	sheet.position = Vector2(360, 60)
+	sheet.size = Vector2(1200, 860)
+	_rules_overlay.add_child(sheet)
+	var text := RichTextLabel.new()
+	text.name = "DarklandsRulesText"
+	text.bbcode_enabled = true
+	text.add_theme_font_override("normal_font", WoodUI.REGULAR)
+	text.add_theme_font_override("bold_font", WoodUI.BOLD)
+	text.add_theme_font_size_override("normal_font_size", 20)
+	text.add_theme_font_size_override("bold_font_size", 21)
+	text.add_theme_color_override("default_color", WoodUI.INK)
+	text.text = MODE_RULES
+	sheet.add_child(text)
+
+	var close := WoodUI.button_fixed("Понятно!", UI.GREEN, 30, Vector2(260, 64))
+	close.name = "DarklandsRulesClose"
+	close.position = Vector2(830, 945)
+	close.pressed.connect(_close_mode_rules)
+	_rules_overlay.add_child(close)
+
+
+func _close_mode_rules() -> void:
+	if _rules_overlay != null:
+		_rules_overlay.queue_free()
+		_rules_overlay = null
 
 func _create_darklands_piles() -> void:
-	var kinds := ["curses", "barriers", "army", "darklings"]
-	var titles := ["Проклятия", "Барьеры", "Армия", "Теневые"]
-	var pile_centers := [Vector2(320.0, 245.0), Vector2(1535.0, 245.0),
-		Vector2(480.0, 245.0), Vector2(1700.0, 245.0)]
-	var card_size := Vector2(116.0, 162.0)
+	var kinds := ["curses", "barriers", "army", "darklings", "discard"]
+	var titles := ["Проклятия", "Барьеры", "Армия", "Теневые", "Сброс Повелителя"]
+	var card_size := Vector2(110.0, 154.0)
 	for index in kinds.size():
 		var kind: String = kinds[index]
 		var button := Button.new()
@@ -395,7 +561,7 @@ func _create_darklands_piles() -> void:
 		button.set_meta("darklands_pile_kind", kind)
 		button.set_meta("darklands_card_pile", true)
 		button.size = card_size + Vector2(8.0, 30.0)
-		button.position = pile_centers[index] - card_size * 0.5 - Vector2(2.0, 2.0)
+		button.position = _tablet_pos(PILE_SLOT_X[kind]) - card_size * 0.5 - Vector2(2.0, 2.0)
 		button.pivot_offset = Vector2(button.size.x * 0.5, card_size.y * 0.5 + 2.0)
 		var empty_style := StyleBoxEmpty.new()
 		button.add_theme_stylebox_override("normal", empty_style)
@@ -412,7 +578,7 @@ func _create_darklands_piles() -> void:
 			card_back.size = card_size
 			card_back.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			card_back.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			card_back.texture = _pile_back(kind)
+			card_back.texture = _pile_back(kind) if kind != "discard" else null
 			card_back.material = CardView.SHARP
 			card_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			button.add_child(card_back)
@@ -425,7 +591,10 @@ func _create_darklands_piles() -> void:
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		button.add_child(label)
 		button.tooltip_text = titles[index]
-		button.pressed.connect(_show_pile_peek.bind(kind))
+		if kind == "discard":
+			button.pressed.connect(_show_overlord_discard)
+		else:
+			button.pressed.connect(_show_pile_peek.bind(kind))
 		_dark_pile_controls[kind] = button
 
 
@@ -445,27 +614,35 @@ func _refresh_darklands_piles() -> void:
 		"barriers": game.dark_barriers.size(),
 		"army": game.players[2].deck.size(),
 		"darklings": game.darklings.size(),
+		"discard": game.players[2].discard.size() + game.dark_curse_discard.size(),
 	}
 	for kind: String in _dark_pile_controls:
 		var button: Button = _dark_pile_controls[kind]
 		var label: Label = button.get_node("PileLabel")
-		button.visible = counts[kind] > 0
-		label.text = str(counts[kind])
+		button.visible = counts[kind] > 0 or kind in ["barriers", "discard"]
+		label.text = "%s: %d" % [button.tooltip_text, counts[kind]]
 		for layer in 3:
 			var card_name := "PileArt" if layer == 2 else "PileCardBack%d" % layer
-			(button.get_node(card_name) as TextureRect).visible = counts[kind] > layer
+			var card_art := button.get_node(card_name) as TextureRect
+			card_art.visible = counts[kind] > layer
+			if kind == "discard":
+				if not game.dark_curse_discard.is_empty():
+					var entry := _curse_entry(String(game.dark_curse_discard.back()))
+					card_art.texture = _load_art(DARKLANDS_ART + "curses/" + String(entry.get("image", "")))
+				elif not game.players[2].discard.is_empty():
+					card_art.texture = _card_art(game.players[2].discard.back())
 
 
 func _update_hud() -> void:
 	if game == null:
 		return
-	if game.turn_player < 2:
-		viewer = game.turn_player
+	_follow_active_hero()
 	super._update_hud()
 	var active: bool = game.turn_player < 2
 	var player: int = game.turn_player if active else 0
 	var ready: bool = active and game.dark_planning_ready[player]
-	turn_label.text = "Раунд %d · %s" % [maxi(game.turn_number, 1), game.players[player].name]
+	turn_label.text = "Раунд %d · %s" % [maxi(game.turn_number, 1), game.players[viewer].name]
+	turn_label.label_settings.font_color = UI.hero_color(game.players[viewer].hero)
 	phase_label.text = "Планирование · %d из 2 готовы" % int(
 		game.dark_planning_ready.count(true))
 	if game.phase != "main":
@@ -488,39 +665,28 @@ func _update_hud() -> void:
 
 
 func _update_team_panel(key: String) -> void:
-	super._update_team_panel(key)
 	var ui: Dictionary = hero_ui[key]
-	var seats: Array = _panel_seats(key)
-	if key == "bottom":
-		for index in 2:
-			var side := int(seats[index])
-			var name_key := "name" if index == 0 else "name2"
-			var suffix := " · ГОТОВ" if game.dark_planning_ready[side] else ""
-			ui[name_key].text = game.players[side].name + suffix
-		ui["info"].text = "Готовы: %d / 2\nРуки: %d · %d" % [
-			int(game.dark_planning_ready.count(true)),
-			game.players[seats[0]].hand.size(), game.players[seats[1]].hand.size()]
-		return
-	ui["name"].text = game.players[2].name
-	ui["info"].text = "Проклятия %d\nБарьеры %d\nАрмия %d · Теневые %d" % [
-		game.dark_curses.size(), game.dark_barriers.size(), game.players[2].deck.size(),
-		game.darklings.size()]
-	var overlord_portrait: TextureRect = ui["portrait"]
-	overlord_portrait.hide()
+	var side := int(_panel_seats(key)[0])
+	var ps = game.players[side]
+	if ui["side"] != side:
+		ui["side"] = side
+		var col := UI.hero_color(ps.hero)
+		ui["panel"].add_theme_stylebox_override("panel", WoodUI.plate(col, 4, 14 if key == "top" else 15, 20))
+		ui["portrait"].texture = _hero_card_texture(ps.hero_card)
+		ui["portrait"].show()
+		ui["name"].label_settings.font_color = col
+		ui["shown_hp"] = float(ps.hp)
+	ui["name"].text = ps.name + (" · ГОТОВ" if game.dark_planning_ready[side] else "")
+	_fit_font(ui["name"], HUD_W - 170.0, 30, 14)
+	ui["hp"].text = str(maxi(ps.hp, 0))
+	ui["hp"].label_settings.font_color = Color.WHITE if ps.hp > 8 else Color(1.0, 0.45, 0.4)
+	ui["info"].text = "Рука: %d\nКолода: %d\nСброс: %d" % [ps.hand.size(), ps.deck.size(), ps.discard.size()]
+	if ps.burn > 0:
+		ui["info"].text += "\nОгонь: %d" % ps.burn
+	if ps.hero_state.has("notes"):
+		ui["info"].text += "\nЗаметки: %d" % ps.hero_state["notes"].size()
+	ui["turn"].visible = side == viewer and game.phase != "over"
 	_update_overlord_board_card()
-	if not _ph:
-		ui["name"].position = Vector2(14.0, 8.0)
-		ui["name"].size = Vector2(292.0, 40.0)
-		ui["name"].horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var heart := _heart(ui["panel"])
-		heart.position = Vector2(112.0, 56.0)
-		ui["hp"].position = Vector2(148.0, 40.0)
-		ui["hp"].size = Vector2(140.0, 82.0)
-		ui["info"].position = Vector2(14.0, 108.0)
-		ui["info"].size = Vector2(292.0, 62.0)
-		ui["info"].horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	for control_key in ["portrait2", "name2", "turn2", "hpb2"]:
-		ui[control_key].hide()
 
 
 func _update_overlord_board_card() -> void:
@@ -569,6 +735,21 @@ func _update_darklands_status() -> void:
 		state = "Угроза активна"
 		_threat_label.label_settings.font_color = UI.ORANGE
 	_threat_label.text = "%s · %s" % [difficulty, state]
+	var threat_at: String = "всегда" if game.dark_difficulty["threat_always_active"] \
+		else str(int(game.dark_difficulty["threat_hp"]))
+	_threat_label.text += " · %s / %d HP" % [threat_at, int(game.dark_difficulty["dire_threat_hp"])]
+	_overlord_name_label.text = "%s · %d / %d HP" % [
+		game.players[2].name, game.players[2].hp, game.players[2].max_hp]
+	_overlord_hp_bar.max_value = game.players[2].max_hp
+	_overlord_hp_bar.value = game.players[2].hp
+	var effects: Array = _read_catalog().get("card_effect_summaries", {}).get("overlords", {}) \
+		.get(game.dark_overlord_id, [])
+	var descriptions := PackedStringArray()
+	for effect: Dictionary in DarkRules.active_effects(effects, threat):
+		if effect.get("trigger", "") == "signature_move":
+			descriptions.append(String(effect.get("summary", "")))
+	_overlord_signature_label.text = "Коронный приём: " + " ".join(descriptions)
+	_overlord_signature_label.tooltip_text = _overlord_signature_label.text
 
 
 func _guidance_text() -> String:
@@ -721,7 +902,7 @@ func _choice_label(option, kind: String) -> String:
 			var side := int(option["p"])
 			var side_name: String = game.players[side].name if side >= 0 and side < game.players.size() else "?"
 			return "%s · %s %d" % [side_name, _kind_name(String(option.get("kind", kind))),
-				int(option["lane"]) + 1]
+				game.display_lane_number(int(option["lane"]))]
 		if option.has("uid"):
 			return _card_name(int(option["uid"]))
 		if option.has("name"):
@@ -751,8 +932,6 @@ func _kind_name(kind: String) -> String:
 func _refresh() -> void:
 	if game == null:
 		return
-	if game.turn_player < 2:
-		viewer = game.turn_player
 	_apply_room()
 	sync()
 	_update_hud()
@@ -832,21 +1011,6 @@ func _hide_card_preview(uid: int = -1) -> void:
 	_preview_uid = -1
 	if is_instance_valid(_card_preview_panel):
 		_card_preview_panel.hide()
-
-
-func _zoom_at(at: Vector2, factor: float) -> void:
-	var zoom := clampf(_zoom * factor, DARKLANDS_MIN_ZOOM, ZOOM_MAX)
-	_set_cam(zoom, at - (at - _pan) * (zoom / _zoom))
-
-
-func _zoom_to(at: Vector2, zoom: float) -> void:
-	var target := clampf(zoom, DARKLANDS_MIN_ZOOM, ZOOM_MAX)
-	var pan := at - (at - _pan) * (target / _zoom)
-	var start_zoom := _zoom
-	var start_pan := _pan
-	create_tween().tween_method(
-		func(t: float): _set_cam(lerpf(start_zoom, target, t), start_pan.lerp(pan, t)),
-		0.0, 1.0, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 
 
 func _set_camera(zoom: float, pan: Vector2) -> void:
@@ -1284,6 +1448,60 @@ func _barrier_entry(id: String) -> Dictionary:
 			return entry
 	push_warning("DarkLands barrier is missing from catalog: " + id)
 	return {}
+
+
+func _show_overlord_discard() -> void:
+	var overlay := ColorRect.new()
+	overlay.name = "DarklandsOverlordDiscard"
+	overlay.color = Color(0.01, 0.02, 0.04, 0.85)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.z_index = 100
+	add_child(overlay)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(center)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", WoodUI.window())
+	center.add_child(panel)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 12)
+	panel.add_child(content)
+	var title := WoodUI.label("Сброс Повелителя", 28, UI.CREAM, 5)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	content.add_child(title)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(900, 600)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	content.add_child(scroll)
+	var cards := HFlowContainer.new()
+	cards.custom_minimum_size.x = 880
+	cards.add_theme_constant_override("h_separation", 10)
+	cards.add_theme_constant_override("v_separation", 10)
+	scroll.add_child(cards)
+	var textures: Array[Texture2D] = []
+	for card in game.players[2].discard:
+		var texture := _card_art(card)
+		if texture != null:
+			textures.append(texture)
+	for id: String in game.dark_curse_discard:
+		var entry := _curse_entry(id)
+		var texture := _load_art(DARKLANDS_ART + "curses/" + String(entry.get("image", "")))
+		if texture != null:
+			textures.append(texture)
+	for texture: Texture2D in textures:
+		var button := TextureButton.new()
+		button.texture_normal = texture
+		button.ignore_texture_size = true
+		button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+		button.custom_minimum_size = Vector2(160, 224)
+		button.pressed.connect(_open_inspect_texture.bind(texture))
+		cards.add_child(button)
+	if textures.is_empty():
+		cards.add_child(WoodUI.label("Сброс пуст.", 22, UI.CREAM, 4))
+	var close := WoodUI.button("Закрыть", UI.BLUE, 20, Vector2(200, 52))
+	close.pressed.connect(overlay.queue_free)
+	content.add_child(close)
 
 
 func _show_pile_peek(kind: String) -> void:
@@ -1977,22 +2195,26 @@ func _show_phase_banner(phase: String) -> void:
 
 
 func _show_curse_reveal(id: String) -> void:
+	await _show_card_reveal(id, "curses")
+
+
+func _show_card_reveal(id: String, kind: String) -> void:
 	_curse_continue_pending = false
 	_curse_reveal_active = true
-	var entry := _curse_entry(id)
+	var entry := _curse_entry(id) if kind == "curses" else _barrier_entry(id)
 	var image_path := String(entry.get("image", ""))
 	if image_path == "":
-		push_error("DarkLands curse has no artwork: " + id)
+		push_error("DarkLands card has no artwork: " + id)
 		_curse_reveal_active = false
 		return
-	var texture := _load_art(DARKLANDS_ART + "curses/" + image_path)
+	var texture := _load_art(DARKLANDS_ART + kind + "/" + image_path)
 	if texture == null:
-		push_error("Unable to display DarkLands curse card: " + id)
+		push_error("Unable to display DarkLands card: " + id)
 		_curse_reveal_active = false
 		return
 
 	var overlay := ColorRect.new()
-	overlay.name = "DarklandsCurseReveal"
+	overlay.name = "DarklandsCurseReveal" if kind == "curses" else "DarklandsBarrierReveal"
 	overlay.color = Color(0.02, 0.01, 0.04, 0.0)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -2006,7 +2228,7 @@ func _show_curse_reveal(id: String) -> void:
 	var image_size := texture_size * minf(max_size.x / texture_size.x,
 		max_size.y / texture_size.y)
 	var image := TextureRect.new()
-	image.name = "DarklandsCurseCard"
+	image.name = "DarklandsCurseCard" if kind == "curses" else "DarklandsBarrierCard"
 	image.position = (viewport - image_size) * 0.5
 	image.size = image_size
 	image.pivot_offset = image_size * 0.5

@@ -119,10 +119,10 @@ func show_hero_select(mode: String) -> void:
 		elif SandboxStart.is_mode(mode):
 			start_pick = m.sandbox_start.start_picks(mode)[i]
 		if mode == "darklands":
-			if not CardDB.valid_loadout(start_pick) or CardDB.is_custom(CardDB.loadout_deck(start_pick)):
+			if not CardDB.valid_loadout(start_pick):
 				start_pick = CardDB.hero_ids()[0]
 			if CardDB.is_no_hero(start_pick):
-				start_pick = CardDB.loadout_deck(start_pick)
+				start_pick = CardDB.with_hero(start_pick)
 		picks.append(_legal_pick(start_pick))
 		randoms.append(ss["random"][i] if seated else false)
 	# hover: the card or deck under the pointer, shown in the text panel ("" = the active seat's).
@@ -229,9 +229,10 @@ func show_hero_select(mode: String) -> void:
 	# size, a long text takes a smaller font instead of more room.
 	var info := _info_panel()
 	# A phone: the note and, at its right, the two buttons one over the other.
-	var bottom := HBoxContainer.new()
-	bottom.add_theme_constant_override("separation", 10)
+	var bottom: HBoxContainer
 	if Phone.active:
+		bottom = HBoxContainer.new()
+		bottom.add_theme_constant_override("separation", 10)
 		info["panel"].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		bottom.add_child(info["panel"])
 		right.add_child(bottom)
@@ -379,8 +380,8 @@ func show_hero_select(mode: String) -> void:
 			deck_grid.remove_child(ch)
 			ch.queue_free()
 		deck_tiles.clear()
-		var decks: Array = CardDB.hero_ids() if mode == "run" or mode == "darklands" else _deck_choices()
-		for d: String in decks + ([] if mode == "run" or mode == "darklands" else [""]):
+		var decks: Array = CardDB.hero_ids() if mode == "run" else _deck_choices()
+		for d: String in decks + ([] if mode == "run" else [""]):
 			var dt := faces.tile(d, false)
 			deck_grid.add_child(dt["panel"])
 			if d != "":
@@ -410,6 +411,7 @@ func show_hero_select(mode: String) -> void:
 		fit_columns.call_deferred()
 		face_timer.start()
 	state["build"] = build_decks
+	root.tree_exiting.connect(func(): state.erase("build"))
 	build_decks.call()
 
 	for i in slot_ui.size():

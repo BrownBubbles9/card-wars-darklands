@@ -7,6 +7,8 @@ const DarkCard = preload("res://scripts/darklands/darklands_card.gd")
 const DarkCurses = preload("res://scripts/darklands/darklands_curse_effects.gd")
 const DarkCreatures = preload("res://scripts/darklands/darklands_creature_effects.gd")
 const Replay = preload("res://scripts/core/replay.gd")
+const CardDB = preload("res://scripts/core/card_db.gd")
+const DarkCustomSetup = preload("res://scripts/darklands/darklands_custom_setup.gd")
 
 class Scripted:
 	var answer
@@ -52,6 +54,7 @@ var failures := 0
 
 
 func _initialize() -> void:
+	_test_custom_loadouts()
 	await _test_teams_and_planning()
 	await _test_outcomes()
 	await _test_dark_barriers()
@@ -87,6 +90,26 @@ func _ok(condition: bool, label: String) -> void:
 	else:
 		failures += 1
 		printerr("FAIL ", label)
+
+
+func _test_custom_loadouts() -> void:
+	var finn: Dictionary = CardDB.hero("finn")
+	var jake: Dictionary = CardDB.hero("jake")
+	var custom_finn := CardDB.custom_code("Test Finn", finn["lands"], finn["deck"]) + "@finn"
+	var custom_jake := CardDB.custom_code("Test Jake", jake["lands"], jake["deck"]) + "@jake"
+	_ok(DarkCustomSetup.validate_heroes(["finn", "jake"]).is_empty()
+		and DarkCustomSetup.validate_heroes(["finn", custom_jake]).is_empty()
+		and DarkCustomSetup.validate_heroes([custom_finn, custom_jake]).is_empty(),
+		"Base, mixed and two custom loadouts are accepted")
+	_ok(not DarkCustomSetup.validate_heroes(["finn", "not-a-deck"]).is_empty()
+		and not DarkCustomSetup.validate_heroes(["finn"]).is_empty(),
+		"Invalid loadouts and missing heroes are rejected")
+	if DarkCustomSetup.validate_heroes([custom_finn, custom_jake]).is_empty():
+		var game = DarkGame.new()
+		game.setup_darklands([custom_finn, custom_jake], 7, false)
+		_ok(game.players[0].deck.size() + game.players[0].hand.size() > 0
+			and game.players[1].deck.size() + game.players[1].hand.size() > 0,
+			"Both custom decks are loaded into the actual game")
 
 
 func _test_teams_and_planning() -> void:
@@ -1224,11 +1247,11 @@ func _test_planning_confirmation() -> void:
 	await game.run_command(1, {"cmd": "end_turn"})
 	_ok(game.phase == "main" and game.turn_number == 2 \
 		and game.dark_planning_ready == [false, false] and game.dark_curse_discard == ["curse_01"] \
-		and game.dark_lanes[3] == incoming,
-		"Both confirmations advance curse, fight, cleanup and the next invasion")
-	await game.run_command(0, {"cmd": "end_turn"})
-	await game.run_command(0, {"cmd": "select_hero", "player": 1})
+		and game.turn_player == 1 and game.dark_lanes[3] == incoming,
+		"Both confirmations advance the round and keep the last selected hero")
 	await game.run_command(1, {"cmd": "end_turn"})
+	await game.run_command(1, {"cmd": "select_hero", "player": 0})
+	await game.run_command(0, {"cmd": "end_turn"})
 	_ok(game.phase == "main" and game.turn_number == 3 \
 		and game.dark_curse_discard == ["curse_01", "curse_01"] \
 		and game.dark_lanes[2] == incoming and game.dark_planning_ready == [false, false],
@@ -1703,6 +1726,26 @@ func _test_curse_effects() -> void:
 		and largest_defense.players[2].hp == 20 + defense_value,
 		"Largest defense curse heals the overlord by the defeated creature's defense")
 
+	var damaged = _curse_game()
+	damaged.players[2].hp = 20
+	var hurt = damaged._make_card("evil_eye", 0)
+	var healthy = damaged._make_card("evil_eye", 1)
+	hurt.damage = 1
+	damaged.players[0].creatures[0] = hurt
+	damaged.players[1].creatures[0] = healthy
+	var healthy_defense: int = damaged.hp_of(1, 0)
+	await DarkCurses.resolve(damaged, "curse_36")
+	_ok(damaged.players[1].discard.has(healthy) and damaged.players[0].creatures[0] == hurt \
+		and damaged.players[2].hp == 20 + healthy_defense,
+		"Largest defense curse compares current defense, counting damage")
+
+	var handless = _curse_game()
+	handless.players[2].deck.append(handless._make_card("evil_eye", 2))
+	var drawn: int = await handless.draw_cards(2, 2)
+	await handless._draw(2)
+	_ok(drawn == 0 and handless.players[2].hand.is_empty() and handless.players[2].deck.size() == 1,
+		"The Overlord has no hand and never draws")
+
 	var weakest = _curse_game()
 	weakest.players[2].hp = 20
 	var weak_a = weakest._make_card("evil_eye", 0)
@@ -1825,6 +1868,22 @@ func _test_curse_effects() -> void:
 		and deck.dark_curse_discard == ["curse_29"] and deck.dark_attack_curses == ["curse_29"] \
 		and deck.dark_curse_stack.is_empty(),
 		"Resolving a curse removes exactly one physical copy and puts it in the discard")
+
+	var recycled = _curse_game()
+	recycled.phase = "curse"
+	recycled.dark_curse_discard = ["curse_29", "curse_29"]
+	recycled.dark_held_curses = ["curse_04"]
+	var recycled_success: bool = await recycled.resolve_next_curse()
+	_ok(recycled_success and recycled.dark_curses == ["curse_29"]
+		and recycled.dark_curse_discard == ["curse_29"]
+		and recycled.dark_held_curses == ["curse_04"],
+		"An empty curse deck shuffles the discard without including held curses")
+
+	var empty = _curse_game()
+	var empty_success: bool = await empty.begin_curse_phase()
+	_ok(empty_success and empty.phase == "curse_complete"
+		and empty.dark_curses.is_empty() and empty.dark_curse_discard.is_empty(),
+		"A curse reveal is skipped when both the deck and discard are empty")
 
 
 func _test_curse_phase() -> void:

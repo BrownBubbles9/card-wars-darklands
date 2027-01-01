@@ -127,7 +127,7 @@ func floop_ok_the_dog(_c, p, _kind, lane) -> bool:
 
 
 func floop_the_dog(_c, p, _kind, lane) -> void:
-	await say("Гав! Строения соперника в зоне %d без текста, пока Пёс применён." % (lane + 1))
+	await say("Гав! Строения соперника в зоне %d без текста, пока Пёс применён." % g.display_lane_number(lane))
 
 
 # Повелитель вампиров

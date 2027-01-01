@@ -1512,8 +1512,8 @@ func show_darklands_setup(heroes: Array) -> void:
 
 
 func start_darklands_game() -> void:
-	if darklands_game == null or darklands_game.phase != "main":
-		push_error("DarkLands must be prepared through the initial invasion before opening its table.")
+	if darklands_game == null or darklands_game.phase not in ["setup", "main"]:
+		push_error("DarkLands must be prepared before opening its table.")
 		return
 	_clear_title()
 	_close_play_menu()
@@ -1532,6 +1532,14 @@ func start_darklands_game() -> void:
 	darklands_board.game_finished.connect(_show_darklands_result)
 	darklands_board.start(game)
 	_layout()
+	if game.phase == "setup":
+		var starting_board = darklands_board
+		starting_board._busy = true
+		starting_board._refresh()
+		await game.begin_invasion()
+		if is_instance_valid(starting_board) and darklands_board == starting_board:
+			starting_board._busy = false
+			starting_board._refresh()
 
 
 func _show_darklands_pause() -> void:

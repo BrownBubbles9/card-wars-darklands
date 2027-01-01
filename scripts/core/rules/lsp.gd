@@ -92,7 +92,7 @@ func floop_pyramidia(_c, p, _kind, lane) -> void:
 	var la: Dictionary = players(p).turn.get("lane_actions", {})
 	la[lane] = int(la.get(lane, 0)) + 1
 	players(p).turn["lane_actions"] = la
-	await say("%s получает 1 действие — только для существа в зону %d." % [players(p).name, lane + 1])
+	await say("%s получает 1 действие — только для существа в зону %d." % [players(p).name, g.display_lane_number(lane)])
 	await g.emit_event({"type": "actions", "p": p, "gain": 1})
 
 

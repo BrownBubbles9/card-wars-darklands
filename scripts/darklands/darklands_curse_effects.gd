@@ -587,7 +587,8 @@ static func _destroy_largest(game, id: String) -> bool:
 		for lane in game.LANES:
 			if game.players[side].creatures[lane] == null:
 				continue
-			var value: int = game.atk_of(side, lane) if id == "curse_35" else game.def_of(side, lane)
+			# Current stats: defense already reduced by the damage on the creature.
+			var value: int = game.atk_of(side, lane) if id == "curse_35" else game.hp_of(side, lane)
 			if value > largest:
 				largest = value
 				options.clear()

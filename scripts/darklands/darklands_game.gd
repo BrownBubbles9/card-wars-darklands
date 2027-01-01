@@ -37,16 +37,24 @@ var dark_damage_contexts: Array = []
 var dark_destroyed_lanes: Array = []
 var dark_planning_ready := [false, false]
 var darklings: Array = []
+## True while the round start deals cards to both heroes; the table keeps showing the same hand.
+var dark_round_start := false
+## The hero the players last switched to; a new round starts with them.
+var dark_selected_hero := 0
 var dark_lanes: Array:
 	get:
 		return players[OVERLORD].creatures
 
 
+func display_lane_number(lane: int) -> int:
+	return LANES - lane
+
+
 func setup_darklands(heroes: Array, seed_value: int = -1, shuffle_decks := true) -> void:
 	assert(heroes.size() == 2, "DarkLands requires exactly two hero loadouts")
 	for pick: String in heroes:
-		assert(CardDB.valid_loadout(pick) and not CardDB.is_custom(CardDB.loadout_deck(pick)),
-			"DarkLands requires a valid base deck: " + pick)
+		assert(CardDB.valid_loadout(pick),
+			"DarkLands requires valid hero loadouts (base or custom): " + pick)
 	super.setup(heroes, 0, seed_value, shuffle_decks)
 	var overlord := PlayerState.new()
 	overlord.index = OVERLORD
@@ -105,6 +113,10 @@ func configure_overlord(catalog: Dictionary, overlord_id: String, difficulty_id:
 	dark_barriers = prepared["barriers"]
 	dark_curses = prepared["curses"]
 	dark_overlord_id = overlord_id
+	for overlord_data: Dictionary in catalog["overlords"]:
+		if overlord_data["id"] == overlord_id:
+			players[OVERLORD].name = String(overlord_data["name"])
+			break
 	for difficulty: Dictionary in catalog["difficulty_cards"]:
 		if difficulty["id"] == difficulty_id:
 			dark_difficulty = difficulty.duplicate(true)
@@ -132,7 +144,10 @@ func summon_army(lane: int = DarkMovement.PORTAL) -> bool:
 	if ps.deck.is_empty():
 		await _log("Колода Армии и сброс существ Повелителя пусты.")
 		return true
-	await place_dark_creature(ps.deck.back(), lane)
+	var creature: CardInst = ps.deck.back()
+	await _log("%s появляется: %s." % [creature.card_name(),
+		["Ров", "Дорога", "Лес", "Портал"][lane]])
+	await place_dark_creature(creature, lane)
 	return true
 
 
@@ -360,6 +375,8 @@ func begin_curse_phase() -> bool:
 		push_error("DarkLands overlord and difficulty must be configured before resolving curses")
 		return false
 	phase = "curse"
+	await _log("— Фаза проклятий —")
+	await _emit({"type": "phase", "phase": phase})
 	dark_due_curses = dark_held_curses
 	dark_held_curses = []
 	dark_curse_reveals_remaining = 3 if not dark_due_curses.is_empty() else 1
@@ -408,8 +425,13 @@ func _resolve_curse_from_deck() -> bool:
 		push_error("DarkLands overlord and difficulty must be configured before resolving curses")
 		return false
 	if dark_curses.is_empty():
-		push_error("The DarkLands curse deck is empty")
-		return false
+		dark_curses.assign(dark_curse_discard)
+		dark_curse_discard.clear()
+		if dark_curses.is_empty():
+			await _log("Проклятий в колоде и сбросе нет: раскрытие пропущено.")
+			return true
+		_shuffle(dark_curses)
+		await _log("Проклятия из сброса перемешаны в новую колоду.")
 	var id: String = dark_curses.back()
 	if not DarkCurses.SUPPORTED.has(id):
 		push_error("DarkLands curse effect is not implemented: " + id)
@@ -445,6 +467,7 @@ func replay_discarded_curses(count: int) -> bool:
 
 func _resolve_selected_curse(id: String) -> bool:
 	dark_curse_stack.append(id)
+	await _log("Открыто проклятие.")
 	await _emit({"type": "curse_reveal", "id": id})
 	if not await DarkCurses.resolve(self, id):
 		return false
@@ -777,6 +800,8 @@ func begin_invasion() -> void:
 			if phase == "over":
 				return
 	phase = "invasion"
+	await _log("— Фаза вторжения —")
+	await _emit({"type": "phase", "phase": phase})
 	dark_destroyed_lanes.clear()
 	if players[OVERLORD].lands.all(func(land): return land["flipped"]):
 		for lane in LANES:
@@ -814,6 +839,9 @@ func dark_game_over() -> bool:
 
 
 func dark_enter_land(creature: CardInst, lane: int) -> void:
+	await _log("%s продвигается: %s → %s." % [creature.card_name(),
+		["Ров", "Дорога", "Лес", "Портал"][lane + 1],
+		["Ров", "Дорога", "Лес", "Портал"][lane]])
 	await _emit({"type": "move", "p": OVERLORD, "uid": creature.uid, "from": lane + 1, "to": lane})
 	await changed_lanes(creature, OVERLORD, lane + 1, lane)
 	await left_lane(creature, OVERLORD, lane + 1, OVERLORD, lane)
@@ -838,6 +866,8 @@ func dark_breach(creature: CardInst) -> void:
 		await _emit({"type": "game_over", "winner": winner}, true)
 		return
 	var barrier: String = dark_barriers.pop_back()
+	await _log("Срабатывает барьер. Осталось: %d." % dark_barriers.size())
+	await _emit({"type": "barrier_reveal", "id": barrier})
 	await DarkBarriers.resolve(self, HEROES[0], OVERLORD, barrier)
 	if phase == "over":
 		return
@@ -859,23 +889,63 @@ func begin_planning() -> void:
 	for side in players.size():
 		players[side].turn = {}
 	phase = "main"
+	await _log("— Фаза планирования —")
+	dark_round_start = true
+	await _emit({"type": "phase", "phase": phase})
 	for p in HEROES:
 		turn_player = p
 		await _prepare_turn(p)
 		if phase == "over":
-			return
+			break
 	for p in HEROES:
+		if phase == "over":
+			break
 		turn_player = p
 		await super._start_turn(p, false, false)
-		if phase == "over":
-			return
-	turn_player = HEROES[0]
+	dark_round_start = false
+	if phase == "over":
+		return
+	turn_player = dark_selected_hero
+	await _emit({"type": "actions", "p": turn_player})
+
+
+# The Overlord has no hand: he never draws and his creatures never return to it.
+func _draw(p: int) -> bool:
+	return false if p == OVERLORD else await super._draw(p)
+
+
+func draw_bottom(p: int) -> bool:
+	return false if p == OVERLORD else await super.draw_bottom(p)
+
+
+func draw_cards(p: int, n: int) -> int:
+	if p == OVERLORD:
+		if n > 0:
+			await _log("У Повелителя нет руки — карты он не берёт.")
+		return 0
+	return await super.draw_cards(p, n)
+
+
+func bounce_creature(side: int, lane: int) -> void:
+	var creature: CardInst = players[side].creatures[lane]
+	if creature != null and creature.owner == OVERLORD:
+		await _log("У Повелителя нет руки — %s остаётся на месте." % creature.card_name())
+		return
+	await super.bounce_creature(side, lane)
+
+
+func return_to_hand(c: CardInst) -> void:
+	if c.owner == OVERLORD:
+		await _log("У Повелителя нет руки — %s не возвращается." % c.card_name())
+		return
+	await super.return_to_hand(c)
 
 
 ## The local controller changes actors only between fully resolved commands.
 func select_planning_player(p: int) -> void:
 	assert(phase == "main" and HEROES.has(p), "Invalid DarkLands planning actor")
 	turn_player = p
+	dark_selected_hero = p
 
 
 func can_move_mr_pisk(p: int, uid: int, destination: int) -> bool:
@@ -955,6 +1025,7 @@ func begin_fight_phase() -> bool:
 		push_error("DarkLands fight must follow the completed curse phase")
 		return false
 	phase = "attack"
+	await _log("— Фаза боя —")
 	await _emit({"type": "phase", "phase": phase})
 	for side in HEROES:
 		turn_player = side

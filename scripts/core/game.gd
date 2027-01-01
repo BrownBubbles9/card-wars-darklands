@@ -446,6 +446,10 @@ func is_out(p: int) -> bool:
 
 
 ## На троих after a player dropped out: the other two play 1 на 1.
+func display_lane_number(lane: int) -> int:
+	return lane + 1
+
+
 func duel() -> bool:
 	return players.size() == 3 and players.any(func(ps): return ps.out)
 
@@ -1675,7 +1679,7 @@ func cmd_thaw(p: int, lane: int) -> void:
 		if pick == null or not is_frozen(p, lane):
 			return
 		await discard_card(p, _find(ps.hand, pick))
-	await _log("%s сбрасывает карту, чтобы растопить лёд в зоне %d." % [ps.name, lane + 1])
+	await _log("%s сбрасывает карту, чтобы растопить лёд в зоне %d." % [ps.name, display_lane_number(lane)])
 	thaw_by_discard = true
 	await thaw(p, lane)
 	thaw_by_discard = false
@@ -2316,7 +2320,7 @@ func _start_item_label(p: int, item: Dictionary) -> String:
 	if item.has("hero"):
 		return "Герой: " + String(CardDB.hero_card(players[p].hero_card).get("name", ""))
 	var w := where(int(item["uid"]))
-	return "%s, зона %d" % [CardDB.get_def(String(item["id"]))["name"], int(w["lane"]) + 1]
+	return "%s, зона %d" % [CardDB.get_def(String(item["id"]))["name"], display_lane_number(int(w["lane"]))]
 
 
 func _end_turn_cleanup(p: int) -> void:
@@ -2451,7 +2455,7 @@ func _put_creature(p: int, c: CardInst, lane: int, from_hand := false) -> void:
 		var sandy: Array = ps.turn.get("sandy_entered", [])
 		sandy.append(c.uid)
 		ps.turn["sandy_entered"] = sandy
-	await _log("%s играет «%s» в зону %d." % [ps.name, c.card_name(), lane + 1])
+	await _log("%s играет «%s» в зону %d." % [ps.name, c.card_name(), display_lane_number(lane)])
 	await _emit({"type": "play", "p": p, "uid": c.uid, "kind": "creature", "lane": lane})
 	if int(ps.turn.get("enter_atk", 0)) > 0 and not ps.turn.get("enter_atk_skip", []).has(c.uid):     # Песчаный маг: later arrivals get the bonus too
 		await buff(c, int(ps.turn["enter_atk"]))
@@ -2521,7 +2525,7 @@ func _enter_item_label(item: Dictionary) -> String:
 	if not item.has("uid"):
 		return CardDB.get_def(String(item["id"]))["name"]
 	var s := where(int(item["uid"]))
-	return "%s, зона %d" % [CardDB.get_def(String(item["id"]))["name"], int(s["lane"]) + 1]
+	return "%s, зона %d" % [CardDB.get_def(String(item["id"]))["name"], display_lane_number(int(s["lane"]))]
 
 
 func _put_building(p: int, c: CardInst, lane: int) -> void:
@@ -2534,7 +2538,7 @@ func _put_building(p: int, c: CardInst, lane: int) -> void:
 	var old: CardInst = ps.buildings[lane]
 	if old != null and creature_text(p, lane, "burly_lumberjack"):
 		ps.extra_buildings[lane].append(c)
-		await _log("%s строит «%s» в зоне %d рядом с другим строением." % [ps.name, c.card_name(), lane + 1])
+		await _log("%s строит «%s» в зоне %d рядом с другим строением." % [ps.name, c.card_name(), display_lane_number(lane)])
 		await _emit({"type": "play", "p": p, "uid": c.uid, "kind": "building", "lane": lane})
 		await _hero_event(p, "building", [lane])
 		if train.active:
@@ -2545,7 +2549,7 @@ func _put_building(p: int, c: CardInst, lane: int) -> void:
 		await _log("%s заменяет строение «%s»." % [ps.name, old.card_name()])
 		await _leave_play(old, p, lane, "building", "replace")
 	ps.buildings[lane] = c
-	await _log("%s строит «%s» в зоне %d." % [ps.name, c.card_name(), lane + 1])
+	await _log("%s строит «%s» в зоне %d." % [ps.name, c.card_name(), display_lane_number(lane)])
 	await _emit({"type": "play", "p": p, "uid": c.uid, "kind": "building", "lane": lane})
 	await run_hook("enter_" + c.ab(), [c, p, lane])
 	await _hero_event(p, "building", [lane])
@@ -3006,7 +3010,7 @@ func move_creature(side: int, from: int, to: int) -> void:
 	ps.creatures[from] = null
 	ps.creatures[to] = c
 	await _emit({"type": "move", "p": side, "uid": c.uid, "from": from, "to": to})
-	await _log("«%s» переходит в зону %d." % [c.card_name(), to + 1])
+	await _log("«%s» переходит в зону %d." % [c.card_name(), display_lane_number(to)])
 	await changed_lanes(c, side, from, to)
 	await left_lane(c, side, from, side, to)
 
@@ -3057,7 +3061,7 @@ func take_control(from_side: int, from_lane: int, to_side: int, to_lane: int) ->
 	players[from_side].creatures[from_lane] = null
 	players[to_side].creatures[to_lane] = c
 	await _emit({"type": "move", "p": to_side, "uid": c.uid, "from": from_lane, "to": to_lane})
-	await _log("«%s» переходит под контроль игрока %s (зона %d)." % [c.card_name(), players[to_side].name, to_lane + 1])
+	await _log("«%s» переходит под контроль игрока %s (зона %d)." % [c.card_name(), players[to_side].name, display_lane_number(to_lane)])
 	await left_lane(c, from_side, from_lane, to_side, to_lane)
 
 
@@ -3074,7 +3078,7 @@ func move_building(side: int, from: int, to: int, kind := "building") -> void:
 		ps.extra_buildings[from].erase(b)
 	ps.buildings[to] = b
 	await _emit({"type": "move_building", "p": side, "uid": b.uid, "from": from, "to": to})
-	await _log("Строение «%s» переезжает в зону %d." % [b.card_name(), to + 1])
+	await _log("Строение «%s» переезжает в зону %d." % [b.card_name(), display_lane_number(to)])
 
 
 # ---------------------------------------------------------------- lands
@@ -3091,7 +3095,7 @@ func flip_land(side: int, lane: int, flipped: bool) -> void:
 	if not flipped:
 		l["flip_until"] = -1
 	await _emit({"type": "flip_land", "p": side, "lane": lane, "flipped": flipped})
-	await _log("%s: %s в зоне %d %s." % [players[side].name, CardDB.land_name(l["type"]), lane + 1,
+	await _log("%s: %s в зоне %d %s." % [players[side].name, CardDB.land_name(l["type"]), display_lane_number(lane),
 		"переворачивается лицом вниз" if flipped else "снова лицом вверх"])
 
 
@@ -3111,13 +3115,13 @@ func freeze(side: int, lane: int) -> void:
 	if phase == "over":
 		return
 	if train.active and train.no_freeze(side):
-		await _log("Варежки Ледяного короля: земля %s в зоне %d не замерзает." % [players[side].name, lane + 1])
+		await _log("Варежки Ледяного короля: земля %s в зоне %d не замерзает." % [players[side].name, display_lane_number(lane)])
 		return
 	if l.get("frozen", false):
 		await thaw(side, lane)
 	l["frozen"] = true
 	await _emit({"type": "freeze", "p": side, "lane": lane, "frozen": true})
-	await _log("%s: земля в зоне %d замерзает." % [players[side].name, lane + 1])
+	await _log("%s: земля в зоне %d замерзает." % [players[side].name, display_lane_number(lane)])
 	await _notify("on_freeze_", [side, lane])
 
 
@@ -3127,7 +3131,7 @@ func thaw(side: int, lane: int) -> void:
 		return
 	l["frozen"] = false
 	await _emit({"type": "freeze", "p": side, "lane": lane, "frozen": false})
-	await _log("%s: с земли в зоне %d снят жетон мороза." % [players[side].name, lane + 1])
+	await _log("%s: с земли в зоне %d снят жетон мороза." % [players[side].name, display_lane_number(lane)])
 	await _notify("on_thaw_", [side, lane])
 	for q in players.size():
 		await _hero_event(q, "thaw", [side])
@@ -3138,7 +3142,7 @@ func set_land_override(side: int, lane: int, type: String, until_p: int) -> void
 	l["override"] = type
 	l["override_until"] = until_p
 	await _emit({"type": "land", "p": side, "lane": lane})
-	await _log("%s: земля в зоне %d теперь считается как «%s»." % [players[side].name, lane + 1, CardDB.land_name(type)])
+	await _log("%s: земля в зоне %d теперь считается как «%s»." % [players[side].name, display_lane_number(lane), CardDB.land_name(type)])
 
 
 # ---------------------------------------------------------------- damage & healing
