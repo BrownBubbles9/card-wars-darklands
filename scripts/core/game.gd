@@ -1942,19 +1942,20 @@ func cmd_attack(p: int, lane: int) -> void:
 	await _check_state()
 
 
-## Благородный / Любезный броненосец of the defender: may take an attack meant for another
-## spot (lane, -1: the player). Returns the armourdillo's lane or -1.
+## A guard may take an attack meant for another spot (lane, -1: the player).
 func _armourdillo_guard(o: int, lane: int, attacker: CardInst) -> int:
 	var opts := creature_opts(o, [o], func(x, _s, l): return l != lane and (has_text(x, o, "creature", l, "genteel_armourdillo")
 		or has_text(x, o, "creature", l, "gracious_armourdillo") or has_text(x, o, "creature", l, "living_desert")))
 	if opts.is_empty():
 		return -1
 	var pick = await _choose({"kind": "creature", "player": o, "options": opts, "optional": true,
-		"prompt": "«%s» нападает. Подставить броненосца вместо цели?" % attacker.card_name()})
+		"prompt": "«%s» нападает. Перенаправить атаку на защитника?" % attacker.card_name()})
 	if pick == null:
 		return -1
-	await _log("Броненосец принимает нападение «%s» на себя." % attacker.card_name())
-	return int(pick["lane"])
+	var guard_lane := int(pick["lane"])
+	await _log("«%s» принимает нападение «%s» на себя." \
+		% [players[o].creatures[guard_lane].card_name(), attacker.card_name()])
+	return guard_lane
 
 
 ## Травяные метатели: in this turn p's creatures heal the damage they deal.

@@ -4,7 +4,10 @@ const CardDB = preload("res://scripts/core/card_db.gd")
 const CardView = preload("res://scripts/ui/card_view.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const DarkGame = preload("res://scripts/darklands/darklands_game.gd")
+const DarkCard = preload("res://scripts/darklands/darklands_card.gd")
 const DarkBriefing = preload("res://scripts/ui/darklands_briefing.gd")
+const DarkResult = preload("res://scripts/ui/darklands_result.gd")
+const FitCenter = preload("res://scripts/ui/fit_center.gd")
 
 var failures := 0
 
@@ -533,6 +536,41 @@ func _run(main) -> void:
 			"an attack on a creature goes to the land where that creature stands")
 		main.darklands_game.dark_lanes[2] = null
 		main.darklands_board.sync()
+		var pisk_catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/darklands.json"))
+		var pisk_data: Dictionary = pisk_catalog["army_creatures"].filter(
+			func(entry): return entry["id"] == "mr_pisk")[0]
+		var pisk = DarkCard.new(main.darklands_game._next_uid, pisk_data, 2)
+		main.darklands_game._next_uid += 1
+		main.darklands_game._cards[pisk.uid] = pisk
+		main.darklands_game.dark_lanes[2] = pisk
+		main.darklands_board.sync()
+		var pisk_actions: Array = main.darklands_game.legal_commands(main.darklands_game.turn_player).filter(
+			func(command): return command["cmd"] == "move_mr_pisk" and command["uid"] == pisk.uid)
+		main.darklands_board._click_view(main.darklands_board.views[pisk.uid])
+		var pisk_popup: Control = main.darklands_board.find_child("DarklandsCardActions", true, false)
+		var pisk_button: Button
+		if pisk_popup != null and not pisk_actions.is_empty():
+			for button: Button in pisk_popup.find_children("*", "Button", true, false):
+				if button.text == main.darklands_board._command_label(pisk_actions[0]):
+					pisk_button = button
+					break
+		_check(pisk_button != null and pisk_button.text.contains("-4 HP"),
+			"clicking Mr. Pisk offers the legal destinations and explains the HP cost")
+		if pisk_button != null:
+			var actor: int = main.darklands_game.turn_player
+			var previous_hp: int = main.darklands_game.players[actor].hp
+			var destination: int = pisk_actions[0]["lane"]
+			pisk_button.pressed.emit()
+			await _wait_board_idle(main.darklands_board)
+			_check(main.darklands_game.dark_lanes[destination] == pisk \
+				and main.darklands_game.players[actor].hp == previous_hp - 4,
+				"Mr. Pisk's action menu moves him and charges the active hero")
+			main.darklands_game.dark_lanes[destination] = null
+			main.darklands_game.players[actor].hp = previous_hp
+		else:
+			main.darklands_game.dark_lanes[2] = null
+		main.darklands_game._cards.erase(pisk.uid)
+		main.darklands_board.sync()
 		var rules_button: Button = main.darklands_board.find_child("DarklandsRulesButton", true, false)
 		rules_button.pressed.emit()
 		var rules_open: bool = main.darklands_board._rules_overlay != null
@@ -918,8 +956,88 @@ func _run(main) -> void:
 						and main.darklands_game.turn_number > 1,
 						"both confirmations resolve the round and begin the next invasion (phase=%s, round=%d, busy=%s)"
 						% [main.darklands_game.phase, main.darklands_game.turn_number, main.darklands_board._busy])
+	await _test_result_details(catalog, custom_pick, custom_name)
 	await _test_initial_choice(main)
 	await _finish(main)
+
+
+func _test_result_details(catalog: Dictionary, custom_pick: String, custom_name: String) -> void:
+	var game = DarkGame.new()
+	game.setup_darklands([custom_pick, "jake"], 42)
+	game.configure_overlord(catalog, "skyklor", "mythic_tough_guys")
+	game.players[0].name = "Герой с очень длинным именем для проверки оформления"
+	game.players[0].hp = 3
+	game.players[1].hp = 0
+	game.players[2].hp = 25
+	game.turn_number = 13
+	game.dark_barriers.clear()
+	game.dark_curse_discard.assign(["curse_01", "curse_02"])
+	game.dark_lanes[0] = game.players[2].deck.pop_back()
+	await game._check_win()
+
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(1280, 720)
+	root.add_child(viewport)
+	var center := FitCenter.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	viewport.add_child(center)
+	var result := DarkResult.new()
+	result.setup(game, game.winner)
+	center.add_child(result)
+	for _frame in 8:
+		await process_frame
+	var labels: Array = result.find_children("*", "Label", true, false)
+	var text := ""
+	for label: Label in labels:
+		text += label.text + "\n"
+	var portrait: TextureRect = result.find_child("ResultOverlordPortrait", true, false)
+	_check(text.contains(game.players[2].name) and text.contains("25 / 99 HP") \
+		and text.contains("Мифические крутые парни") and text.contains("Раунд: 13") \
+		and text.contains(custom_name) and text.contains(game.players[0].name) \
+		and text.contains("3 / 25 HP") and text.contains("0 / 25 HP · ПАЛ"),
+		"result uses the actual overlord, difficulty, round, heroes, health and custom deck")
+	_check(portrait.texture != null and portrait.texture.resource_path.ends_with("skyklor.png") \
+		and text.contains("Осталось Барьеров: 0 / 1") \
+		and text.contains("Проклятий в сбросе: 2") \
+		and text.contains("Существ Тьмы на поле: 1") \
+		and text.contains("Потеряно HP Повелителя: 74") \
+		and text.contains("Карт в колоде Армии: %d" % game.players[2].deck.size()),
+		"result portrait and statistics reflect the selected game state")
+	var reason: Label = result.find_child("ResultReason", true, false)
+	_check(reason.text.contains(game.players[1].name) and not reason.text.contains("Ров"),
+		"hero defeat names the fallen hero without inventing a battle location")
+	var fitted := true
+	for window_size in [Vector2i(1280, 720), Vector2i(640, 360)]:
+		viewport.size = window_size
+		for _frame in 8:
+			await process_frame
+		var room := Rect2(Vector2.ZERO, Vector2(window_size)).grow(-11)
+		fitted = fitted and room.encloses(result.get_global_rect())
+		for label: Label in labels:
+			var parent := label.get_parent_control()
+			fitted = fitted and parent.get_global_rect().grow(0.5).encloses(label.get_global_rect()) \
+				and label.size.y + 0.5 >= label.get_combined_minimum_size().y
+	_check(fitted, "result and wrapped labels fit both normal and small windows")
+	var emitted := [0, 0, 0]
+	result.view_requested.connect(func(): emitted[0] += 1)
+	result.new_game_requested.connect(func(): emitted[1] += 1)
+	result.menu_requested.connect(func(): emitted[2] += 1)
+	for button: Button in result.find_child("ResultActions", true, false).get_children():
+		button.pressed.emit()
+	_check(emitted == [1, 1, 1], "the three result actions emit their respective signals")
+	viewport.queue_free()
+
+	var breach = DarkGame.new()
+	breach.setup_darklands(["finn", "jake"], 19)
+	breach.configure_overlord(catalog, "crushasaurus", "novices")
+	breach.dark_barriers.clear()
+	await breach.dark_breach(null)
+	var breach_result := DarkResult.new()
+	breach_result.setup(breach, breach.winner)
+	var breach_reason: Label = breach_result.find_child("ResultReason", true, false)
+	_check(breach_reason.text.contains("прорвалось за Ров") and not breach_reason.text.contains("Герой пал"),
+		"breaching the Moat without barriers reports the actual defeat condition")
+	breach_result.free()
 
 
 func _test_initial_choice(main) -> void:
@@ -965,6 +1083,11 @@ func _test_initial_choice(main) -> void:
 		victory = victory or label.text.contains("Герои победили")
 	_check(game.phase == "over" and victory,
 		"defeating the overlord opens the heroes' victory screen")
+	var victory_reason: Label = main.overlay.find_child("ResultReason", true, false)
+	var victory_hp: Label = main.overlay.find_child("ResultOverlordHP", true, false)
+	_check(victory_reason.text.contains("Жизни Повелителя исчерпаны") \
+		and victory_hp.text == "0 / 99 HP",
+		"victory shows the defeated overlord's actual health and outcome")
 	for button: Button in main.overlay.find_children("*", "Button", true, false):
 		if button.text == "Посмотреть поле":
 			button.pressed.emit()
@@ -987,6 +1110,30 @@ func _test_initial_choice(main) -> void:
 		defeat = defeat or label.text.contains("Повелитель победил")
 	_check(loss.phase == "over" and defeat,
 		"losing a hero opens the defeat screen")
+	var loss_result: Control = main.overlay.find_child("DarklandsResult", true, false)
+	var new_game: Button
+	for button: Button in loss_result.find_children("*", "Button", true, false):
+		if button.text == "Новая партия":
+			new_game = button
+			break
+	new_game.pressed.emit()
+	await create_timer(0.3).timeout
+	var setup: Control = main.overlay.find_child("DarklandsSetup", true, false)
+	_check(setup != null and main.darklands_board == null,
+		"new game closes the finished table and returns to DarkLands setup")
+	main._close_overlay(setup)
+	await create_timer(0.3).timeout
+	main.darklands_game = loss
+	main._show_darklands_result(loss.winner)
+	var menu: Button
+	for button: Button in main.overlay.find_child("DarklandsResult", true, false).find_children("*", "Button", true, false):
+		if button.text == "Главное меню":
+			menu = button
+			break
+	menu.pressed.emit()
+	await create_timer(0.3).timeout
+	_check(main.title_root != null and main.darklands_game == null,
+		"result's main menu action leaves the finished game")
 
 
 func _wait_board_idle(board: Control) -> void:

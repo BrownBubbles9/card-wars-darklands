@@ -71,6 +71,7 @@ func _initialize() -> void:
 	await _test_curse_effects()
 	await _test_damage_curses()
 	await _test_fight_phase()
+	await _test_guard_redirects()
 	await _test_round_cleanup()
 	await _test_planning_confirmation()
 	await _test_curse_phase()
@@ -709,6 +710,102 @@ func _test_mr_pisk() -> void:
 	_ok(lethal.phase == "over" and lethal.winner == 2 and lethal.players[0].hp == 0 \
 		and lethal.dark_lanes[0] == lethal_mouse and lethal.dark_lanes[1] == null,
 		"Paying the last four HP loses immediately without moving Mr. Pisk")
+
+
+func _test_guard_redirects() -> void:
+	var catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/darklands.json"))
+	for guard_id in ["genteel_armourdillo", "gracious_armourdillo", "living_desert"]:
+		var game = _curse_game()
+		game.phase = "curse_complete"
+		var enemy = _dark_creature(game, catalog, "doom_herald", 0)
+		var fighter = game._make_card("drooling_dude", 0)
+		var guard = game._make_card(guard_id, 0)
+		guard.exhausted = true
+		game.players[0].creatures[0] = fighter
+		game.players[0].creatures[1] = guard
+		var chooser := Scripted.new()
+		chooser.answer = {"p": 0, "lane": 1}
+		game.chooser = chooser
+		var watcher := FightWatcher.new()
+		game.animator = watcher
+		await game.begin_fight_phase()
+		var redirected := watcher.attacks.any(func(event):
+			return event["p"] == 2 and event.get("target_uid", -1) == guard.uid)
+		_ok(chooser.asked.size() == 1 and chooser.asked[0]["player"] == 0 \
+			and chooser.asked[0]["options"] == [{"p": 0, "lane": 1}] \
+			and guard.damage == 3 and fighter.damage == 0 and enemy.damage == 3 \
+			and game.players[1].hp == 22 and redirected,
+			guard_id + " intercepts its owner's attack without stopping simultaneous allied combat")
+
+	var empty = _curse_game()
+	empty.phase = "curse_complete"
+	_dark_creature(empty, catalog, "doom_herald", 0)
+	var ally_guard = empty._make_card("gracious_armourdillo", 1)
+	ally_guard.exhausted = true
+	empty.players[1].creatures[1] = ally_guard
+	var ally_choice := Scripted.new()
+	ally_choice.answer = {"p": 1, "lane": 1}
+	empty.chooser = ally_choice
+	await empty.begin_fight_phase()
+	_ok(ally_choice.asked.size() == 1 and ally_choice.asked[0]["player"] == 1 \
+		and empty.players[0].hp == 22 and empty.players[1].hp == 25 and ally_guard.damage == 3,
+		"A guard protects its own hero, not the other hero")
+
+	var declined = _curse_game()
+	declined.phase = "curse_complete"
+	_dark_creature(declined, catalog, "doom_herald", 0)
+	var unused = declined._make_card("gracious_armourdillo", 0)
+	unused.exhausted = true
+	declined.players[0].creatures[1] = unused
+	var skip := Scripted.new()
+	declined.chooser = skip
+	await declined.begin_fight_phase()
+	_ok(skip.asked.size() == 1 and declined.players[0].hp == 22 and unused.damage == 0,
+		"Declining the guard leaves the original target unchanged")
+
+	var silenced = _curse_game()
+	silenced.phase = "curse_complete"
+	_dark_creature(silenced, catalog, "doom_herald", 0)
+	var powerless = silenced._make_card("genteel_armourdillo", 0)
+	powerless.lost_abilities = true
+	powerless.exhausted = true
+	silenced.players[0].creatures[1] = powerless
+	var no_choice := Scripted.new()
+	silenced.chooser = no_choice
+	await silenced.begin_fight_phase()
+	_ok(no_choice.asked.is_empty() and silenced.players[0].hp == 22 and powerless.damage == 0,
+		"A guard without its ability cannot intercept")
+
+	var simultaneous = _curse_game()
+	simultaneous.phase = "curse_complete"
+	var doomed_enemy = _dark_creature(simultaneous, catalog, "doom_herald", 0)
+	doomed_enemy.damage = simultaneous.def_of(2, 0) - 1
+	var fighter = simultaneous._make_card("drooling_dude", 0)
+	simultaneous.players[0].creatures[0] = fighter
+	var doomed_guard = simultaneous._make_card("gracious_armourdillo", 0)
+	simultaneous.players[0].creatures[1] = doomed_guard
+	doomed_guard.damage = simultaneous.def_of(0, 1) - 1
+	doomed_guard.exhausted = true
+	var mutual_choice := Scripted.new()
+	mutual_choice.answer = {"p": 0, "lane": 1}
+	simultaneous.chooser = mutual_choice
+	await simultaneous.begin_fight_phase()
+	_ok(simultaneous.dark_lanes[0] == null and simultaneous.players[0].creatures[1] == null \
+		and simultaneous.players[0].creatures[0] == fighter and fighter.damage == 0,
+		"A lethal intercepted attack and the hero's attack still resolve simultaneously")
+
+	var idle = _curse_game()
+	idle.phase = "curse_complete"
+	var idle_enemy = _dark_creature(idle, catalog, "doom_herald", 0)
+	idle_enemy.exhausted = true
+	var waiting_guard = idle._make_card("living_desert", 0)
+	waiting_guard.exhausted = true
+	idle.players[0].creatures[1] = waiting_guard
+	var idle_choice := Scripted.new()
+	idle.chooser = idle_choice
+	await idle.begin_fight_phase()
+	_ok(idle_choice.asked.is_empty() and idle.players[0].hp == 25 and waiting_guard.damage == 0,
+		"An inactive dark creature does not trigger a guard choice")
 
 
 func _test_invasion_and_prevention() -> void:

@@ -53,6 +53,7 @@ const Ranked = preload("res://scripts/ui/main/ranked.gd")
 const SandboxStart = preload("res://scripts/ui/main/sandbox_start.gd")
 const DarklandsSelect = preload("res://scripts/ui/main/darklands_select.gd")
 const DarklandsBoard = preload("res://scripts/ui/darklands_board.gd")
+const DarklandsResult = preload("res://scripts/ui/darklands_result.gd")
 const Social = preload("res://scripts/net/social.gd")
 const SocialPanel = preload("res://scripts/ui/social_panel.gd")
 const RUN_COLOR := Color(0.86, 0.32, 0.62)
@@ -1572,28 +1573,22 @@ func _show_darklands_pause() -> void:
 func _show_darklands_result(winner: int) -> void:
 	if _overlay_open:
 		return
-	var heroes_won := winner == 0 or winner == 1
-	var title := "Герои победили!" if heroes_won else "Повелитель победил"
-	var root := _message_overlay(title, "Раунд %d завершён." % darklands_game.turn_number)
-	var buttons: CenterContainer = root.get_meta("box")
-	var choices := VBoxContainer.new()
-	choices.add_theme_constant_override("separation", 10)
-	buttons.add_child(choices)
-	var resume := WoodUI.button("Посмотреть поле", UI.GREEN, 22, Vector2(240, 56))
-	choices.add_child(resume)
-	resume.pressed.connect(func(): _close_overlay(root))
-	var setup := WoodUI.button("Новая партия", UI.BLUE, 22, Vector2(240, 56))
-	choices.add_child(setup)
-	setup.pressed.connect(func():
+	var root := _overlay_root(Color(0.02, 0.01, 0.05, 0.78))
+	var center := FitCenter.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(center)
+	var result := DarklandsResult.new()
+	result.setup(darklands_game, winner)
+	center.add_child(result)
+	result.view_requested.connect(func(): _close_overlay(root))
+	result.new_game_requested.connect(func():
 		_close_overlay(root)
 		if darklands_board != null:
 			darklands_board.queue_free()
 			darklands_board = null
 		game = null
 		darklands_select.show_setup(darklands_setup.get("heroes", [])))
-	var title_button := WoodUI.button("Главное меню", UI.PURPLE, 22, Vector2(240, 56))
-	choices.add_child(title_button)
-	title_button.pressed.connect(func():
+	result.menu_requested.connect(func():
 		_close_overlay(root)
 		show_title())
 

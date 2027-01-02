@@ -1187,6 +1187,7 @@ func _fight_dark_lane(lane: int) -> bool:
 		end_dark_damage_event(attack_event)
 		attack_event = null
 	var defenders := [players[0].creatures[lane], players[1].creatures[lane]]
+	var defender_lanes := [lane, lane]
 	var hero_attack := [0, 0]
 	var dark_attack := [0, 0]
 	var dark_targets := [false, false]
@@ -1204,11 +1205,15 @@ func _fight_dark_lane(lane: int) -> bool:
 		if dark_attacks and dark_event_allows_attack(side) \
 				and (defenders[side] == null or can_be_attacked(side, lane)):
 			dark_targets[side] = true
-			dark_attack[side] = combat_atk(OVERLORD, lane, defenders[side], lane, true)
+			var guard: int = await _armourdillo_guard(side, lane if defenders[side] != null else -1, dark)
+			if guard >= 0:
+				defender_lanes[side] = guard
+				defenders[side] = players[side].creatures[guard]
+			dark_attack[side] = combat_atk(OVERLORD, lane, defenders[side], defender_lanes[side], true)
 
 	_fight_participants.clear()
 	_fight_deaths.clear()
-	for creature in attacking + [dark]:
+	for creature in attacking + defenders + [dark]:
 		if creature != null and not _fight_participants.has(creature.uid):
 			_fight_participants.append(creature.uid)
 	begin_simultaneous_lane()
@@ -1239,10 +1244,10 @@ func _fight_dark_lane(lane: int) -> bool:
 				"target": "player", "target_player": side})
 			dark_dealt[side] = await damage_player(side, dark_attack[side], dark,
 				{"kind": "combat", "p": OVERLORD})
-		elif players[side].creatures[lane] == defender:
+		elif players[side].creatures[defender_lanes[side]] == defender:
 			await _emit({"type": "attack", "p": OVERLORD, "lane": lane, "uid": dark.uid,
 				"target": "creature", "target_uid": defender.uid})
-			dark_dealt[side] = await damage_creature(side, lane, dark_attack[side],
+			dark_dealt[side] = await damage_creature(side, defender_lanes[side], dark_attack[side],
 				{"kind": "combat", "p": OVERLORD, "card": dark})
 	_defer_combat_deaths = false
 	if attack_event != null:
@@ -1257,26 +1262,33 @@ func _fight_dark_lane(lane: int) -> bool:
 				if int(attacker.flags.get("revelry", -1)) == turn_number:
 					await damage_player(OVERLORD, 2, null, {"kind": "effect", "p": side})
 				await _notify("on_hit_player_", [side, lane, attacker, OVERLORD, hero_dealt[side]])
-			await _dark_dealt_hook(attacker, side, lane, OVERLORD, dark, hero_dealt[side])
+			await _dark_dealt_hook(attacker, side, lane, OVERLORD, lane, dark, hero_dealt[side])
 		var defender: CardInst = defenders[side]
 		if dark_dealt[side] > 0 and dark_lanes[lane] == dark:
-			await _dark_dealt_hook(dark, OVERLORD, lane, side, defender, dark_dealt[side])
-		if defender != null and players[side].creatures[lane] == defender \
-				and dark_dealt[side] > 0 and hp_of(side, lane) > 0:
-			for id: String in texts(defender, side, "creature", lane):
-				await run_hook("hurt_" + id, [defender, side, lane, dark_dealt[side], dark])
+			await _dark_dealt_hook(dark, OVERLORD, lane, side, defender_lanes[side], defender, dark_dealt[side])
+		var defender_lane: int = defender_lanes[side]
+		if defender != null and players[side].creatures[defender_lane] == defender \
+				and dark_dealt[side] > 0 and hp_of(side, defender_lane) > 0:
+			for id: String in texts(defender, side, "creature", defender_lane):
+				await run_hook("hurt_" + id, [defender, side, defender_lane, dark_dealt[side], dark])
 		if dark != null and dark_lanes[lane] == dark and hero_dealt[side] > 0 \
 				and hp_of(OVERLORD, lane) > 0:
 			for id: String in texts(dark, OVERLORD, "creature", lane):
 				await run_hook("hurt_" + id, [dark, OVERLORD, lane, hero_dealt[side], attacker])
 	await _check_state()
 	for side in HEROES:
-		var creature: CardInst = defenders[side]
-		if creature != null and players[side].creatures[lane] == creature \
-				and dark != null and (attacking[side] == creature or dark_targets[side]):
-			turn_player = side
-			for id: String in texts(creature, side, "creature", lane):
-				await run_hook("fought_" + id, [creature, side, lane])
+		var fighters := []
+		if attacking[side] != null:
+			fighters.append({"card": attacking[side], "lane": lane})
+		if dark_targets[side] and defenders[side] != null and defenders[side] != attacking[side]:
+			fighters.append({"card": defenders[side], "lane": defender_lanes[side]})
+		for fighter: Dictionary in fighters:
+			var creature: CardInst = fighter["card"]
+			var fighter_lane: int = fighter["lane"]
+			if players[side].creatures[fighter_lane] == creature and dark != null:
+				turn_player = side
+				for id: String in texts(creature, side, "creature", fighter_lane):
+					await run_hook("fought_" + id, [creature, side, fighter_lane])
 	if dark != null and dark_lanes[lane] == dark \
 			and (dark_targets.has(true) or attacking[0] != null or attacking[1] != null):
 		for id: String in texts(dark, OVERLORD, "creature", lane):
@@ -1291,8 +1303,8 @@ func _fight_dark_lane(lane: int) -> bool:
 
 
 func _dark_dealt_hook(attacker: CardInst, side: int, lane: int, target_side: int,
-		target: CardInst, amount: int) -> void:
-	dealt_to = {"p": target_side, "lane": lane if target != null else -1, "card": target}
+		target_lane: int, target: CardInst, amount: int) -> void:
+	dealt_to = {"p": target_side, "lane": target_lane if target != null else -1, "card": target}
 	for id: String in texts(attacker, side, "creature", lane):
 		await run_hook("dealt_" + id, [attacker, side, lane, amount, "creature" if target != null else "player"])
 	dealt_to = {}

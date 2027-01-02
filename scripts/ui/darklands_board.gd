@@ -469,6 +469,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	super._unhandled_input(event)
 
 
+func _click_view(view) -> void:
+	var location: Dictionary = game.where(view.uid)
+	if _can_act() and location["zone"] == "creature" and location["p"] == 2:
+		for command: Dictionary in game.legal_commands(viewer):
+			if command["cmd"] == "move_mr_pisk" and int(command["uid"]) == view.uid:
+				_clear_selection()
+				_show_card_actions(view.uid, 2, "creature", int(location["lane"]))
+				return
+	super._click_view(view)
+
+
 func _create_darklands_hud() -> void:
 	_switch_hero_button = WoodUI.button_fixed("", UI.PURPLE, 18, Vector2(HUD_W, 44))
 	_switch_hero_button.name = "DarklandsSwitchHero"
@@ -1615,13 +1626,15 @@ func _show_card_actions(uid: int, side: int, kind: String, lane: int) -> void:
 		_action_popup.queue_free()
 	_action_popup = null
 	var actions: Array = []
-	if side == game.turn_player and side < 2:
-		for command: Dictionary in game.legal_commands(side):
+	var player: int = game.turn_player
+	if player < 2:
+		for command: Dictionary in game.legal_commands(player):
 			var matches_slot: bool = command.get("kind", "") == kind \
 				and int(command.get("lane", -1)) == lane
-			if matches_slot and command["cmd"] in ["floop", "activate"]:
+			if side == player and matches_slot and command["cmd"] in ["floop", "activate"]:
 				actions.append(command)
-			elif command["cmd"] == "move_mr_pisk" and int(command.get("uid", -1)) == uid:
+			elif side == 2 and command["cmd"] == "move_mr_pisk" \
+					and int(command.get("uid", -1)) == uid:
 				actions.append(command)
 	if actions.is_empty():
 		_show_card_preview(uid)
@@ -1641,7 +1654,7 @@ func _show_card_actions(uid: int, side: int, kind: String, lane: int) -> void:
 		list.add_child(button)
 		button.pressed.connect(func():
 			popup.queue_free()
-			await _execute(side, action))
+			await _execute(player, action))
 	_body.add_child(popup)
 	popup.reset_size()
 	var anchor := Vector2(HUD_X - popup.size.x - 16.0, 520.0)
@@ -1722,7 +1735,7 @@ func _command_label(command: Dictionary) -> String:
 		"thaw":
 			return "Растопить зону %d" % (int(command["lane"]) + 1)
 		"move_mr_pisk":
-			return "Передвинуть Мистера Писка в зону %d" % (int(command["lane"]) + 1)
+			return "Переместить на %s (-4 HP)" % LANE_NAMES[int(command["lane"])]
 	return String(command["cmd"])
 
 
