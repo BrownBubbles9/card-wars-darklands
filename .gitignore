@@ -11,6 +11,9 @@ export_presets.cfg
 # Pictures, music and sounds come from an installed game (README)
 /assets/*
 !/assets/fonts/
+!/assets/darklands/
+/assets/darklands/*
+!/assets/darklands/briefing/
 !/assets/tutorial/
 !/assets/tutorial/characters/
 !/assets/tutorial/characters/*.png

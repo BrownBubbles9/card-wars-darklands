@@ -34,7 +34,7 @@ func close_net() -> void:
 ## own hero card comes with it, the other cards play with any deck.
 ## The window fills the screen: with a bigger interface scale its cards and texts grow and the
 ## grids take fewer columns; only a screen smaller than its minimum scales it down (_fill_screen).
-func show_hero_select(mode: String) -> void:
+func show_hero_select(mode: String, initial_seat := 0, initial_step := "hero") -> void:
 	m._close_play_menu()
 	if m._overlay_open and mode != "net":
 		return
@@ -126,7 +126,8 @@ func show_hero_select(mode: String) -> void:
 		picks.append(_legal_pick(start_pick))
 		randoms.append(ss["random"][i] if seated else false)
 	# hover: the card or deck under the pointer, shown in the text panel ("" = the active seat's).
-	var state := {"active": 0, "step": "hero", "shown": "", "hover": ""}
+	var state := {"active": clampi(initial_seat, 0, slot_names.size() - 1),
+		"step": initial_step if initial_step in ["hero", "deck"] else "hero", "shown": "", "hover": ""}
 
 	var slot_ui: Array = []
 	slot_ui.resize(slot_names.size())

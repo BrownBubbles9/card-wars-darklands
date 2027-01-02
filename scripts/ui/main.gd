@@ -1503,8 +1503,8 @@ const RULES_TEXT := """[b][color=#ffd75a]Цель.[/color][/b] Снизь жиз
 # ================================================================ hero selection
 # hero_select: scripts/ui/main/hero_select.gd; what the rest of the game calls:
 
-func show_hero_select(mode: String) -> void:
-	hero_select.show_hero_select(mode)
+func show_hero_select(mode: String, initial_seat := 0, initial_step := "hero") -> void:
+	hero_select.show_hero_select(mode, initial_seat, initial_step)
 
 
 func show_darklands_setup(heroes: Array) -> void:

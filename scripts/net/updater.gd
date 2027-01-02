@@ -57,8 +57,9 @@ func _ready() -> void:
 
 
 ## Only the exported game updates itself (in the editor the "exe" is Godot).
+## A local build ("no_update" in its export preset) would be replaced by the official game.
 func can_update() -> bool:
-	return SYSTEMS.has(OS.get_name()) and OS.has_feature("template")
+	return SYSTEMS.has(OS.get_name()) and OS.has_feature("template") and not OS.has_feature("no_update")
 
 
 ## Files of earlier updates nothing uses now.

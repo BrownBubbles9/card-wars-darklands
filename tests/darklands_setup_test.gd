@@ -4,6 +4,7 @@ const CardDB = preload("res://scripts/core/card_db.gd")
 const CardView = preload("res://scripts/ui/card_view.gd")
 const Phone = preload("res://scripts/ui/phone.gd")
 const DarkGame = preload("res://scripts/darklands/darklands_game.gd")
+const DarkBriefing = preload("res://scripts/ui/darklands_briefing.gd")
 
 var failures := 0
 
@@ -51,45 +52,110 @@ func _run(main) -> void:
 	next.pressed.emit()
 	await process_frame
 
-	var options: Array = main.overlay.find_children("*", "OptionButton", true, false)
-	_check(options.size() == 2, "setup offers overlord and difficulty selectors")
-	if options.size() != 2:
+	var setup: Control = main.overlay.find_child("DarklandsSetup", true, false)
+	var overlord_option: Button = main.overlay.find_child("Overlord_crushasaurus", true, false)
+	var difficulty: Button = main.overlay.find_child("Difficulty_tough_guys", true, false)
+	var mythic: Button = main.overlay.find_child("Difficulty_mythic_tough_guys", true, false)
+	_check(setup != null and overlord_option != null and difficulty != null and mythic != null,
+		"setup offers pictured overlord and difficulty choices")
+	if setup == null or overlord_option == null or difficulty == null or mythic == null:
 		await _finish(main)
 		return
 
-	_check(options[0].item_count == 5, "all five overlords are available")
-	_check(options[1].item_count == 4, "all four difficulties are available")
-	var overlord_index := _select_option(options[0], "crushasaurus")
-	var difficulty_index := _select_option(options[1], "tough_guys")
-	_check(overlord_index >= 0 and difficulty_index >= 0, "catalog options have selectable IDs")
-	if overlord_index < 0 or difficulty_index < 0:
-		await _finish(main)
-		return
-	options[0].item_selected.emit(overlord_index)
-	options[1].item_selected.emit(difficulty_index)
-
-	var details_found := false
-	for label: Label in main.overlay.find_children("*", "Label", true, false):
-		if label.text.contains("Барьер:"):
-			details_found = label.text.contains("Барьер: 2") and label.text.contains("Угроза:")
-			break
-	_check(details_found, "difficulty details show the configured barrier and threat HP")
-	var dialog: Node = options[1].get_parent()
-	while not dialog is PanelContainer:
-		dialog = dialog.get_parent()
+	var overlord_count := 0
+	var difficulty_count := 0
+	for button: Button in setup.find_children("*", "Button", true, false):
+		overlord_count += 1 if button.name.begins_with("Overlord_") else 0
+		difficulty_count += 1 if button.name.begins_with("Difficulty_") else 0
+	_check(overlord_count == 5 and difficulty_count == 4, "all overlords and difficulties are available")
+	overlord_option.pressed.emit()
+	difficulty.pressed.emit()
+	var picture: TextureRect = setup.find_child("DarklandsSetupOverlordImage", true, false)
+	_check(difficulty.button_pressed and picture != null and picture.texture != null \
+		and picture.texture.resource_path.ends_with("image (4).png"),
+		"selection updates the overlord picture and difficulty")
+	_check(setup.find_child("DarklandsChangeDeck1", true, false) != null \
+		and setup.find_child("DarklandsChangeDeck2", true, false) != null,
+		"both heroes have deck-change actions")
 	await create_timer(0.4).timeout
-	var dialog_rect: Rect2 = dialog.get_global_rect()
-	var stays_put := true
-	for index in [3, difficulty_index]:
-		options[1].select(index)
-		options[1].item_selected.emit(index)
+	var frame: Control = setup.find_child("DarklandsSetupFrame", true, false)
+	var room: Vector2 = setup.get_global_rect().size
+	_check(frame != null and frame.get_global_rect().size.x >= room.x * 0.9 \
+		and frame.get_global_rect().size.y >= room.y * 0.9,
+		"the DarkLands setup fills the available screen")
+	var card_image: TextureRect = overlord_option.find_child("SelectionCardImage", false, false)
+	var difficulty_image: TextureRect = difficulty.find_child("SelectionCardImage", false, false)
+	var difficulty_grid: Control = setup.find_child("DarklandsDifficultyGrid", true, false)
+	_check(difficulty_grid != null and difficulty_grid.get_child_count() == 4 \
+		and difficulty_grid.size.y >= (difficulty_grid.get_parent() as Control).size.y * 0.85 \
+		and setup.find_child("DarklandsSetupDifficultyDetails", true, false) == null,
+		"difficulty cards fill the column without a description")
+	var texture_size := Vector2(difficulty_image.texture.get_size())
+	var artwork_size := texture_size * minf(difficulty_image.size.x / texture_size.x,
+		difficulty_image.size.y / texture_size.y)
+	_check(artwork_size.x >= 250 and artwork_size.y >= 350,
+		"difficulty card artwork grows to use the available column")
+	_check(card_image != null and card_image.texture != null and difficulty_image != null \
+		and difficulty_image.texture != null and card_image.size.y >= 250 \
+		and difficulty_image.size.y >= 300 and overlord_option.button_pressed \
+		and difficulty.button_pressed and overlord_option.get_child_count() == 1 \
+		and difficulty.get_child_count() == 1 \
+		and overlord_option.get_theme_stylebox("normal") is StyleBoxEmpty \
+		and difficulty.get_theme_stylebox("normal") is StyleBoxEmpty \
+		and difficulty.get_theme_stylebox("hover_pressed") is StyleBoxEmpty,
+		"overlord and difficulty choices show large selected cards without button backgrounds or labels")
+	var setup_overlord_panel: Control = overlord_option.get_parent().get_parent().get_parent()
+	var overlord_details: Control = setup.find_child("DarklandsSetupOverlordDetails", true, false)
+	var setup_fill: Color = setup_overlord_panel.get_theme_stylebox("panel").get("fill")
+	var setup_text_light := true
+	for label: Label in setup.find_children("*", "Label", true, false):
+		setup_text_light = setup_text_light and label.label_settings != null \
+			and label.label_settings.font_color.get_luminance() > 0.9
+	_check(setup_fill.get_luminance() < 0.2 and setup_text_light,
+		"setup uses dark backgrounds and light text")
+	var overlords_fit := true
+	for choice: Button in overlord_option.get_parent().get_children():
+		choice.pressed.emit()
 		for _frame in 3:
 			await process_frame
-		var selector_rect: Rect2 = options[1].get_global_rect()
-		stays_put = stays_put and (dialog as Control).get_global_rect().encloses(selector_rect) \
-			and absf((dialog as Control).get_global_rect().get_center().y
-				- dialog_rect.get_center().y) < 2.0
+		overlords_fit = overlords_fit and setup_overlord_panel.get_global_rect().encloses(choice.get_global_rect()) \
+			and setup_overlord_panel.get_global_rect().encloses(overlord_details.get_global_rect())
+	_check(overlords_fit, "all overlord cards and descriptions fit the setup")
+	overlord_option.pressed.emit()
+	var dialog: Control = difficulty.get_parent().get_parent().get_parent()
+	var dialog_rect: Rect2 = dialog.get_global_rect()
+	var stays_put := true
+	for button: Button in [mythic, difficulty]:
+		button.pressed.emit()
+		for _frame in 3:
+			await process_frame
+		stays_put = stays_put and dialog.get_global_rect().encloses(button.get_global_rect()) \
+			and absf(dialog.get_global_rect().get_center().y - dialog_rect.get_center().y) < 2.0
 	_check(stays_put, "changing the difficulty keeps the setup window in place")
+
+	var change_deck: Button = setup.find_child("DarklandsChangeDeck2", true, false)
+	change_deck.pressed.emit()
+	await create_timer(0.3).timeout
+	var deck_grid: Control = main.overlay.find_child("DeckGrid", true, false)
+	var second_seat_selected: bool = main.overlay.find_children("*", "Label", true, false) \
+		.any(func(label: Label): return label.is_visible_in_tree() and label.text == "Герой 2:")
+	_check(deck_grid != null and deck_grid.is_visible_in_tree() and second_seat_selected,
+		"the second hero's deck button opens the deck selection step")
+	next = null
+	for button: Button in main.overlay.find_children("*", "Button", true, false):
+		if button.text == "Далее" and button.is_visible_in_tree():
+			next = button
+			break
+	if next == null:
+		_check(false, "deck selection can return to DarkLands setup")
+		await _finish(main)
+		return
+	next.pressed.emit()
+	await create_timer(0.3).timeout
+	setup = main.overlay.find_child("DarklandsSetup", true, false)
+	difficulty = setup.find_child("Difficulty_tough_guys", true, false)
+	_check(setup != null and difficulty != null and difficulty.button_pressed,
+		"returning from deck selection retains the difficulty")
 
 	var prepare: Button
 	for button: Button in main.overlay.find_children("*", "Button", true, false):
@@ -111,14 +177,165 @@ func _run(main) -> void:
 	_check(main.darklands_setup.get("overlord", "") == "crushasaurus"
 		and main.darklands_setup.get("difficulty", "") == "tough_guys",
 		"selected overlord and difficulty are retained")
-	_check(not main.overlay.find_children("*", "Label", true, false)
-		.any(func(label: Label): return label.text.contains("пусто")),
-		"the prepared window does not list empty lanes")
-	var launch: Button
-	for button: Button in main.overlay.find_children("*", "Button", true, false):
-		if button.text == "Начать партию":
-			launch = button
+	var briefing: Control = main.overlay.find_child("DarklandsBriefing", true, false)
+	_check(briefing != null, "prepared game opens the DarkLands briefing")
+	if briefing == null:
+		await _finish(main)
+		return
+	await create_timer(0.3).timeout
+	var hero1: Label = briefing.find_child("BriefingHero1", true, false)
+	var hero2: Label = briefing.find_child("BriefingHero2", true, false)
+	var selection: Label = briefing.find_child("BriefingSelection", true, false)
+	var barriers: Label = briefing.find_child("BriefingBarriers", true, false)
+	var thresholds: Label = briefing.find_child("BriefingThresholds", true, false)
+	var shown_overlord: TextureRect = briefing.find_child("BriefingOverlordArt", true, false)
+	var shown_difficulty: TextureRect = briefing.find_child("BriefingDifficultyCard", true, false)
+	var selected_heroes: Array = main.darklands_setup["heroes"].duplicate()
+	_check(hero1.text.contains(CardDB.hero_card(CardDB.loadout_card(selected_heroes[0]))["name"]) \
+		and hero1.text.contains(CardDB.hero(CardDB.loadout_deck(selected_heroes[0]))["name"]) \
+		and hero1.text.contains("25 HP") \
+		and hero2.text.contains(CardDB.hero_card(CardDB.loadout_card(selected_heroes[1]))["name"]) \
+		and hero2.text.contains(CardDB.hero(CardDB.loadout_deck(selected_heroes[1]))["name"]) \
+		and hero2.text.contains("25 HP") \
+		and selection.text.contains("Крушазавр") and selection.text.contains("Крутые парни") \
+		and barriers.text.contains("Барьеры: 2") \
+		and thresholds.text.contains("≤ 60 HP") and thresholds.text.contains("≤ 30 HP") \
+		and shown_overlord.texture.resource_path.ends_with("crushasaurus.png") \
+		and shown_difficulty.texture.resource_path == main.darklands_game.dark_difficulty["image"],
+		"briefing shows the selected heroes, overlord, difficulty, barriers and thresholds")
+	var route: Control = briefing.find_child("BriefingRoute", true, false)
+	var correct_route := route != null and route.get_child_count() == 4
+	if correct_route:
+		var names := ["Портал", "Лес", "Дорога", "Ров"]
+		var images := ["image (21).png", "image (20).png", "image (19).png", "image (22).png"]
+		for i in 4:
+			var land: Control = route.get_child(i)
+			var art: TextureRect = land.find_child("LandArt", true, false)
+			var label: Label = land.find_child("LandName", true, false)
+			correct_route = correct_route and label.text.contains(names[i]) \
+				and art.texture != null and art.texture.resource_path.ends_with(images[i]) \
+				and (i == 3 or land.find_children("*", "Label", true, false) \
+					.any(func(item: Label): return item.text == "→"))
+			if i > 0:
+				correct_route = correct_route and land.position.x > (route.get_child(i - 1) as Control).position.x
+	_check(correct_route, "briefing shows the real land art in Portal-to-Moat order")
+	var briefing_columns: Control = briefing.find_child("BriefingColumns", true, false)
+	var defense_column: Control = briefing.find_child("BriefingDefenseColumn", true, false)
+	var invasion_column: Control = briefing.find_child("BriefingInvasionColumn", true, false)
+	_check(briefing_columns.get_child_count() == 2 \
+		and invasion_column.size.x > defense_column.size.x * 1.9 \
+		and invasion_column.size.x < defense_column.size.x * 2.1 \
+		and briefing.find_child("BriefingReminders", true, false).get_child_count() == 3 \
+		and briefing.find_child("BriefingFightCard", true, false) == null,
+		"briefing has a one-third hero column and a two-thirds front with three reminders")
+	var victory: Label = defense_column.find_child("BriefingVictory", true, false)
+	var defeat: Control = defense_column.find_child("BriefingDefeat", true, false)
+	_check(victory.text.contains("99 HP") and victory.text.contains("до 0") \
+		and defeat.find_children("*", "Label", true, false).any(
+			func(item: Label): return item.text.contains("0 HP") \
+				and item.text.contains("Ров") and item.text.contains("Барьеров")),
+		"hero column shows both victory and defeat conditions")
+	var nested_cards_fit := true
+	for card_name: String in ["BriefingHeroCard1", "BriefingHeroCard2", "BriefingGoalCard"]:
+		var card: PanelContainer = briefing.find_child(card_name, true, false)
+		nested_cards_fit = nested_cards_fit and card != null \
+			and card.get_theme_stylebox("panel") is StyleBoxFlat \
+			and card.get_global_rect().encloses((card.get_child(0) as Control).get_global_rect())
+	_check(nested_cards_fit, "briefing information is grouped in padded cards")
+	var briefing_hero_panel: PanelContainer = briefing.find_child("BriefingHeroCard1", true, false)
+	var briefing_style := briefing_hero_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	var briefing_text_light := true
+	for label: Label in briefing.find_children("*", "Label", true, false):
+		briefing_text_light = briefing_text_light and label.label_settings != null \
+			and label.label_settings.font_color.get_luminance() > 0.9
+	_check(briefing_style.bg_color.get_luminance() < 0.2 and briefing_text_light,
+		"briefing cards use dark backgrounds and light text")
+	var briefing_text_fits := true
+	for label: Label in briefing.find_children("*", "Label", true, false):
+		var parent_control := label.get_parent() as Control
+		if parent_control != null:
+			briefing_text_fits = briefing_text_fits \
+				and parent_control.get_global_rect().grow(0.5).encloses(label.get_global_rect()) \
+				and label.size.y + 0.5 >= label.get_combined_minimum_size().y
+	_check(briefing_text_fits, "briefing labels fit within their containers")
+	_check(briefing.find_child("BriefingHeroLands1", true, false).get_child_count() == 4 \
+		and briefing.find_child("BriefingHeroLands2", true, false).get_child_count() == 4,
+		"briefing illustrates four lands for each hero")
+	var source_deck: Dictionary = CardDB.hero("finn")
+	var custom_name := "Длинное название пользовательской колоды"
+	var custom_pick := CardDB.loadout(CardDB.custom_code(custom_name,
+		source_deck["lands"], source_deck["deck"]), "finn")
+	var custom_game = DarkGame.new()
+	custom_game.setup_darklands([custom_pick, "jake"], 42)
+	var catalog: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/darklands.json"))
+	var portraits_match := true
+	for overlord: Dictionary in catalog["overlords"]:
+		var portrait_briefing = DarkBriefing.new()
+		root.add_child(portrait_briefing)
+		portrait_briefing.setup(main.darklands_game, selected_heroes, overlord,
+			main.darklands_game.dark_difficulty)
+		var portrait: TextureRect = portrait_briefing.find_child("BriefingOverlordArt", true, false)
+		portraits_match = portraits_match and portrait.texture != null \
+			and portrait.texture.resource_path.ends_with(String(overlord["id"]) + ".png")
+		portrait_briefing.queue_free()
+	_check(portraits_match, "each overlord uses its corresponding supplied portrait")
+	custom_game.configure_overlord(catalog, "skyklor", "novices")
+	var custom_briefing = DarkBriefing.new()
+	root.add_child(custom_briefing)
+	custom_briefing.setup(custom_game, [custom_pick, "jake"], catalog["overlords"][3],
+		custom_game.dark_difficulty)
+	var custom_label: Label = custom_briefing.find_child("BriefingHero1", true, false)
+	_check(custom_label.text.contains(custom_name) and custom_label.text.contains("Кастомная") \
+		and custom_briefing.find_child("BriefingBarriers", true, false).text.contains("Барьеры: 3") \
+		and custom_briefing.find_child("BriefingSelection", true, false).text.contains("Слизескорп"),
+		"briefing uses custom deck names and the newly selected overlord and difficulty")
+	custom_briefing.queue_free()
+	custom_game = DarkGame.new()
+	custom_game.setup_darklands([custom_pick, "jake"], 42)
+	custom_game.configure_overlord(catalog, "skyklor", "super_tough_guys")
+	custom_briefing = DarkBriefing.new()
+	root.add_child(custom_briefing)
+	custom_briefing.setup(custom_game, [custom_pick, "jake"], catalog["overlords"][3],
+		custom_game.dark_difficulty)
+	var super_thresholds: Label = custom_briefing.find_child("BriefingThresholds", true, false)
+	_check(custom_briefing.find_child("BriefingBarriers", true, false).text.contains("Барьеры: 2") \
+		and super_thresholds.text.contains("≤ 80 HP") and super_thresholds.text.contains("≤ 50 HP"),
+		"briefing shows super difficulty's barrier count and threat thresholds")
+	custom_briefing.queue_free()
+	var briefing_back: Button = briefing.find_child("BriefingBack", true, false)
+	briefing_back.pressed.emit()
+	await create_timer(0.3).timeout
+	setup = main.overlay.find_child("DarklandsSetup", true, false)
+	difficulty = setup.find_child("Difficulty_tough_guys", true, false)
+	_check(setup != null and difficulty != null and difficulty.button_pressed \
+		and main.darklands_setup["heroes"] == selected_heroes,
+		"briefing returns directly to settings with the selected loadouts and difficulty")
+	mythic = setup.find_child("Difficulty_mythic_tough_guys", true, false)
+	mythic.pressed.emit()
+	for button: Button in setup.find_children("*", "Button", true, false):
+		if button.text == "Подготовить партию":
+			button.pressed.emit()
 			break
+	await create_timer(0.3).timeout
+	briefing = main.overlay.find_child("DarklandsBriefing", true, false)
+	barriers = briefing.find_child("BriefingBarriers", true, false)
+	thresholds = briefing.find_child("BriefingThresholds", true, false)
+	_check(barriers.text.contains("Барьеры: 1") and thresholds.text.contains("всегда активна") \
+		and thresholds.text.contains("≤ 75 HP"),
+		"briefing updates barriers and always-active threat for mythic difficulty")
+	briefing_back = briefing.find_child("BriefingBack", true, false)
+	briefing_back.pressed.emit()
+	await create_timer(0.3).timeout
+	setup = main.overlay.find_child("DarklandsSetup", true, false)
+	difficulty = setup.find_child("Difficulty_tough_guys", true, false)
+	difficulty.pressed.emit()
+	for button: Button in setup.find_children("*", "Button", true, false):
+		if button.text == "Подготовить партию":
+			button.pressed.emit()
+			break
+	await create_timer(0.3).timeout
+	briefing = main.overlay.find_child("DarklandsBriefing", true, false)
+	var launch: Button = briefing.find_child("BriefingStart", true, false)
 	_check(launch != null, "prepared game offers a playable table")
 	if launch == null:
 		await _finish(main)
@@ -164,6 +381,46 @@ func _run(main) -> void:
 			"DarklandsThreatLabel", true, false)
 		var threat_visible := threat_label != null and threat_label.text.contains("Угроза")
 		_check(threat_visible, "table shows the current threat state")
+		var health_bar: Control = main.darklands_board.find_child("DarklandsOverlordHP", true, false)
+		_check(main.darklands_board._health_ticks(99) == PackedInt32Array([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 99]),
+			"overlord health scale marks every ten HP and the maximum")
+		var old_hp: int = main.darklands_game.players[2].hp
+		var threat_states := []
+		for hp in [99, 60, 30]:
+			main.darklands_game.players[2].hp = hp
+			main.darklands_board._update_darklands_status()
+			threat_states.append(threat_label.text)
+		main.darklands_game.players[2].hp = old_hp
+		main.darklands_board._update_darklands_status()
+		_check(health_bar != null and threat_states[0].contains("Угроза неактивна") \
+			and threat_states[1].contains("Угроза активна") \
+			and threat_states[2].contains("Грозная угроза") \
+			and threat_states[2].contains("≤ 60 HP") and threat_states[2].contains("≤ 30 HP"),
+			"health display identifies both inclusive threat thresholds")
+		var old_difficulty: Dictionary = main.darklands_game.dark_difficulty
+		main.darklands_game.dark_difficulty = {"name": "Мифические крутые парни", "threat_hp": null,
+			"dire_threat_hp": 75, "threat_always_active": true}
+		main.darklands_game.players[2].hp = 99
+		main.darklands_board._update_darklands_status()
+		var mythic_active := threat_label.text.contains("Угроза активна") \
+			and threat_label.text.contains("Угроза: всегда")
+		main.darklands_game.players[2].hp = 75
+		main.darklands_board._update_darklands_status()
+		mythic_active = mythic_active and threat_label.text.contains("Грозная угроза")
+		main.darklands_game.dark_difficulty = old_difficulty
+		main.darklands_game.players[2].hp = old_hp
+		main.darklands_board._update_darklands_status()
+		_check(mythic_active, "mythic health display shows the always-active Threat and Dire threshold")
+		var limbo_uid: int = main.darklands_game.players[0].hand[0].uid
+		main.darklands_board._limbo.append(limbo_uid)
+		main.darklands_board.sync()
+		var limbo_view = main.darklands_board.views.get(limbo_uid)
+		_check(limbo_view != null and limbo_view.target_pos.x + CardView.SIZE.x * limbo_view.target_scale / 2.0 \
+			< main.darklands_board.land_pos(2, 3).x \
+			and main.darklands_board._prompt_pos().y == 850.0,
+			"the played card and choice prompt stay out of the central lanes")
+		main.darklands_board._limbo.erase(limbo_uid)
+		main.darklands_board.sync()
 		var guidance: Label = main.darklands_board.find_child(
 			"DarklandsGuidance", true, false)
 		var guidance_visible := guidance != null \
@@ -730,14 +987,6 @@ func _test_initial_choice(main) -> void:
 		defeat = defeat or label.text.contains("Повелитель победил")
 	_check(loss.phase == "over" and defeat,
 		"losing a hero opens the defeat screen")
-
-
-func _select_option(option: OptionButton, id: String) -> int:
-	for index in option.item_count:
-		if String(option.get_item_metadata(index)) == id:
-			option.select(index)
-			return index
-	return -1
 
 
 func _wait_board_idle(board: Control) -> void:

@@ -190,6 +190,39 @@ func move_dark_to(creature: CardInst, lane: int) -> void:
 	await _check_state()
 
 
+func relocate_dark_creatures(prompt: String, excluded_uids: Array = []) -> bool:
+	var remaining := []
+	for creature in dark_lanes:
+		if creature != null and not excluded_uids.has(creature.uid):
+			remaining.append(creature.uid)
+	while not remaining.is_empty() and phase != "over":
+		var options := []
+		for uid: int in remaining:
+			var location := where(uid)
+			if location["zone"] == "creature" and location["p"] == OVERLORD:
+				options.append({"p": OVERLORD, "lane": location["lane"]})
+		var empty := empty_lanes(OVERLORD)
+		if options.is_empty():
+			break
+		if empty.is_empty():
+			await log_msg(prompt + ": нет свободных Тёмных Земель.")
+			break
+		var chosen = await _choose({"kind": "creature", "player": HEROES[0], "options": options,
+			"prompt": prompt + ": какое Тёмное Существо переместить?"})
+		if not options.has(chosen):
+			push_error(prompt + ": не выбрано Тёмное Существо")
+			return false
+		var creature: CardInst = dark_lanes[chosen["lane"]]
+		remaining.erase(creature.uid)
+		var destination := await pick_lane(HEROES[0], OVERLORD, empty,
+			prompt + ": на какую пустую Тёмную Землю переместить?")
+		if not empty.has(destination):
+			push_error(prompt + ": не выбрана пустая Тёмная Земля")
+			return false
+		await move_dark_to(creature, destination)
+	return true
+
+
 func _moved_to_dark_land(creature: CardInst, lane: int) -> void:
 	if creature != null and phase != "over" and dark_lanes[lane] == creature \
 			and not players[OVERLORD].lands[lane]["flipped"]:
@@ -830,8 +863,24 @@ func crushasaurus_signature(difficulty: Dictionary) -> void:
 	if not dark_enter_effect.is_valid():
 		push_error("DarkLands creature entry effects are not connected")
 		return
-	var threat := DarkRules.threat_state(difficulty, players[OVERLORD].hp)
-	await dark_movement.crushasaurus(threat["threat"])
+	var options := []
+	for lane in LANES:
+		if dark_lanes[lane] != null:
+			options.append({"p": OVERLORD, "lane": lane})
+	if options.is_empty():
+		return
+	var chosen = await _choose({"kind": "creature", "player": HEROES[0], "options": options,
+		"prompt": "Крушазавр: какое Тёмное Существо продвинуть?"})
+	if not options.has(chosen):
+		push_error("Крушазавр: не выбрано Тёмное Существо")
+		return
+	var creature: CardInst = dark_lanes[chosen["lane"]]
+	var moved: Array = await dark_movement.advance(chosen["lane"])
+	var location := where(creature.uid)
+	if phase != "over" and moved.has(creature) and location["zone"] == "creature" \
+			and location["p"] == OVERLORD \
+			and DarkRules.threat_state(difficulty, players[OVERLORD].hp)["threat"]:
+		await add_atk_tokens(creature, 3)
 
 
 func dark_game_over() -> bool:
@@ -852,10 +901,6 @@ func dark_enter_land(creature: CardInst, lane: int) -> void:
 			push_error("DarkLands creature entry effects are not connected")
 			return
 		await dark_enter_effect.call(creature, lane)
-
-
-func dark_add_attack_tokens(creature: CardInst, amount: int) -> void:
-	await add_atk_tokens(creature, amount)
 
 
 func dark_breach(creature: CardInst) -> void:

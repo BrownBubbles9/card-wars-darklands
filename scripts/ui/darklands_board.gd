@@ -2,10 +2,11 @@ extends "res://scripts/ui/board.gd"
 ## DarkLands adapts the shared board while keeping its own round and curse flow.
 
 const DarkRules = preload("res://scripts/darklands/darklands_rules.gd")
+const DarkLandArt = preload("res://scripts/ui/darklands_land_art.gd")
 
-const LANE_NAMES := ["Ров", "Дорога", "Лес", "Портал"]
-const LAND_IMAGES := ["image (22).png", "image (19).png", "image (20).png", "image (21).png"]
-const DARKLANDS_ART := "res://assets/darklands/"
+const LANE_NAMES := DarkLandArt.NAMES
+const LAND_IMAGES := DarkLandArt.IMAGES
+const DARKLANDS_ART := DarkLandArt.ART_ROOT
 const CATALOG_PATH := "res://data/darklands.json"
 const TABLE_SIZE := Vector2(1920, 1080)
 const FIELD_SIZE := Vector2(1500, 1080)
@@ -58,7 +59,7 @@ var _overlord_card_hovered := false
 var _switch_hero_button: Button
 var _threat_label: Label
 var _guidance_label: Label
-var _overlord_hp_bar: ProgressBar
+var _overlord_hp_bar: Control
 var _overlord_name_label: Label
 var _overlord_signature_label: Label
 var _rules_overlay: ColorRect
@@ -78,6 +79,7 @@ const MODE_RULES := """[b]Тёмные земли[/b] — кооператив: 
 [b]Рука Повелителя.[/b] Руки у него нет: он не берёт и не сбрасывает карты из руки, размер руки всегда 0.
 
 [b]Свойства.[/b]
+• [b]Переместить[/b] — выбрать свободную Тёмную землю. [b]Продвинуть[/b] — перейти на соседнюю землю ко Рву, вытесняя существо впереди.
 • [b]Защита X[/b] — предотвращает следующие X урона, пропадает в конце раунда.
 • [b]Угроза[/b] и [b]Грозная угроза[/b] — усиления Повелителя при низких жизнях; Грозная угроза включает обычную.
 • [b]Огонь[/b] — жетоны урона: тёмная сторона горит на Вторжении, игроки — на Планировании.
@@ -301,10 +303,19 @@ func sync() -> void:
 	super.sync()
 	if game == null:
 		return
+	for i in _limbo.size():
+		var view = views.get(_limbo[i])
+		if view != null:
+			view.target_pos = Vector2(155.0 + _screen_dx + i * 45.0, 560.0)
+			view.on_screen = true
 	for lane in LANES:
 		var creature = game.players[2].creatures[lane]
 		if creature != null and views.has(creature.uid):
 			views[creature.uid].target_scale *= DARK_LAND_SCALE
+
+
+func _prompt_pos() -> Vector2:
+	return Vector2(FIELD_CENTER.x + _hud_dx() - prompt_panel.size.x * 0.5, 850.0)
 
 
 func _update_lands() -> void:
@@ -466,9 +477,9 @@ func _create_darklands_hud() -> void:
 
 	_threat_label = WoodUI.label_fixed("", 18, UI.CREAM, 4)
 	_threat_label.name = "DarklandsThreatLabel"
-	_threat_label.position = Vector2(20, 165)
-	_threat_label.size = Vector2(420, 26)
-	_threat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_threat_label.position = Vector2(20, 185)
+	_threat_label.size = Vector2(420, 64)
+	_threat_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	world.add_child(_threat_label)
 
 	_guidance_label = WoodUI.label_fixed("", 16, UI.CREAM, 4)
@@ -484,18 +495,17 @@ func _create_darklands_hud() -> void:
 	_overlord_name_label.position = Vector2(20, 20)
 	_overlord_name_label.size = Vector2(420, 30)
 	world.add_child(_overlord_name_label)
-	_overlord_hp_bar = ProgressBar.new()
+	_overlord_hp_bar = Control.new()
 	_overlord_hp_bar.name = "DarklandsOverlordHP"
 	_overlord_hp_bar.position = Vector2(20, 56)
 	_overlord_hp_bar.size = Vector2(420, 24)
-	_overlord_hp_bar.max_value = 99
-	_overlord_hp_bar.show_percentage = false
 	_overlord_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_overlord_hp_bar.draw.connect(_draw_overlord_hp)
 	world.add_child(_overlord_hp_bar)
 	_overlord_signature_label = WoodUI.label_fixed("", 15, UI.CREAM, 3)
 	_overlord_signature_label.name = "DarklandsSignature"
-	_overlord_signature_label.position = Vector2(20, 86)
-	_overlord_signature_label.size = Vector2(420, 75)
+	_overlord_signature_label.position = Vector2(20, 108)
+	_overlord_signature_label.size = Vector2(420, 70)
 	_overlord_signature_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	world.add_child(_overlord_signature_label)
 
@@ -504,6 +514,50 @@ func _create_darklands_hud() -> void:
 	rules_button.position = Vector2(20, 1004)
 	rules_button.pressed.connect(_show_mode_rules)
 	hud.add_child(rules_button)
+
+
+func _draw_overlord_hp() -> void:
+	if game == null or game.dark_difficulty.is_empty():
+		return
+	var bar := _overlord_hp_bar
+	var max_hp := maxf(float(game.players[2].max_hp), 1.0)
+	var hp := clampf(float(game.players[2].hp), 0.0, max_hp)
+	var dire := clampf(float(game.dark_difficulty["dire_threat_hp"]), 0.0, max_hp)
+	var threat := max_hp if game.dark_difficulty["threat_always_active"] \
+		else clampf(float(game.dark_difficulty["threat_hp"]), 0.0, max_hp)
+	var stops := [0.0, dire, threat, max_hp]
+	var colors := [Color(0.83, 0.23, 0.24), Color(0.96, 0.65, 0.17), Color(0.34, 0.73, 0.34)]
+	bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color(0.09, 0.07, 0.11))
+	for i in 3:
+		var left: float = bar.size.x * stops[i] / max_hp
+		var right: float = bar.size.x * stops[i + 1] / max_hp
+		var rect := Rect2(left + 2.0, 2.0, maxf(0.0, right - left - 2.0), bar.size.y - 4.0)
+		bar.draw_rect(rect, colors[i].darkened(0.75))
+		rect.size.x = maxf(0.0, minf(right, bar.size.x * hp / max_hp) - left - 2.0)
+		bar.draw_rect(rect, colors[i])
+	for tick in _health_ticks(int(max_hp)):
+		var x := bar.size.x * float(tick) / max_hp
+		bar.draw_line(Vector2(x, bar.size.y - 7.0), Vector2(x, bar.size.y),
+			Color(0.08, 0.06, 0.09), 2.0)
+		var text_x := clampf(x - 15.0, 0.0, bar.size.x - 30.0)
+		var pos := Vector2(text_x, bar.size.y + 17.0)
+		bar.draw_string_outline(WoodUI.BOLD, pos, str(tick), HORIZONTAL_ALIGNMENT_CENTER,
+			30.0, 14, 3, Color.BLACK)
+		bar.draw_string(WoodUI.BOLD, pos, str(tick), HORIZONTAL_ALIGNMENT_CENTER,
+			30.0, 14, Color.WHITE)
+	for threshold in [dire, threat]:
+		if threshold > 0.0 and threshold < max_hp:
+			var x: float = bar.size.x * threshold / max_hp
+			bar.draw_line(Vector2(x, 0), Vector2(x, bar.size.y), Color.WHITE, 2.0)
+
+
+func _health_ticks(max_hp: int) -> PackedInt32Array:
+	var ticks := PackedInt32Array()
+	for hp in range(0, max_hp + 1, 10):
+		ticks.append(hp)
+	if ticks.is_empty() or ticks[-1] != max_hp:
+		ticks.append(max_hp)
+	return ticks
 
 
 func _show_mode_rules() -> void:
@@ -734,14 +788,14 @@ func _update_darklands_status() -> void:
 	elif threat["threat"]:
 		state = "Угроза активна"
 		_threat_label.label_settings.font_color = UI.ORANGE
-	_threat_label.text = "%s · %s" % [difficulty, state]
+	_threat_label.text = "%s · %s\n" % [difficulty, state]
 	var threat_at: String = "всегда" if game.dark_difficulty["threat_always_active"] \
-		else str(int(game.dark_difficulty["threat_hp"]))
-	_threat_label.text += " · %s / %d HP" % [threat_at, int(game.dark_difficulty["dire_threat_hp"])]
+		else "≤ %d HP" % int(game.dark_difficulty["threat_hp"])
+	_threat_label.text += "Угроза: %s · Грозная: ≤ %d HP" \
+		% [threat_at, int(game.dark_difficulty["dire_threat_hp"])]
 	_overlord_name_label.text = "%s · %d / %d HP" % [
 		game.players[2].name, game.players[2].hp, game.players[2].max_hp]
-	_overlord_hp_bar.max_value = game.players[2].max_hp
-	_overlord_hp_bar.value = game.players[2].hp
+	_overlord_hp_bar.queue_redraw()
 	var effects: Array = _read_catalog().get("card_effect_summaries", {}).get("overlords", {}) \
 		.get(game.dark_overlord_id, [])
 	var descriptions := PackedStringArray()

@@ -92,8 +92,8 @@
         {"condition":"dire_threat","trigger":"signature_move","exclusive_group":"signature_damage","summary":"Вместо этого нанести 7 урона выбранной цели."}
       ],
       "crushasaurus": [
-        {"condition":"always","trigger":"signature_move","interpretation_source":"user","summary":"Переместить всех Существ Тёмных Земель."},
-        {"condition":"threat","trigger":"signature_move","interpretation_source":"user","summary":"Положить по 3 жетона атаки на каждое перемещённое Существо."}
+        {"condition":"always","trigger":"signature_move","interpretation_source":"rules_pdf","summary":"Продвинуть одно Существо Тёмных Земель."},
+        {"condition":"threat","trigger":"signature_move","interpretation_source":"rules_pdf","summary":"Положить 3 жетона атаки на продвинутое Существо."}
       ],
       "experiment_quark": [
         {"condition":"always","trigger":"signature_move","summary":"Сбросить верхнюю карту Армии; каждый соперник наносит одному своему Существу урон, равный атаке сброшенного."},

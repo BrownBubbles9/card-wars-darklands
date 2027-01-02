@@ -31,11 +31,15 @@ static func resolve(game, id: String) -> bool:
 			if not game.dark_enter_effect.is_valid():
 				push_error("DarkLands creature entry effects are not connected")
 				return false
-			await game.advance_dark_creatures()
+			if not await game.relocate_dark_creatures("Натиск"):
+				return false
 			if game.phase != "over" and _face_up(game, Movement.PORTAL) \
 					and Rules.threat_state(game.dark_difficulty, game.players[game.OVERLORD].hp)["threat"]:
-				if not await game.summon_army():
-					return false
+				if game.dark_lanes[Movement.PORTAL] == null:
+					if not await game.summon_army():
+						return false
+				else:
+					await game.log_msg("Портал занят — Существо Армии не призвано.")
 		"curse_04":
 			game.dark_protection_curses.append(id)
 		"curse_05", "curse_17":

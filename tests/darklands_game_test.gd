@@ -272,6 +272,18 @@ func _test_overlord_signatures() -> void:
 	await Overlords.signature(crush, "crushasaurus", difficulty)
 	_ok(crush.players[2].creatures[2] == moving and crush.tokens(moving, "atk_tok") == 3,
 		"Crushasaurus advances the dark creature and adds Threat attack tokens")
+	var pushed = crush._make_card("evil_eye", 2)
+	var untouched = crush._make_card("evil_eye", 2)
+	crush.dark_lanes[1] = pushed
+	crush.dark_lanes[3] = untouched
+	var crush_choice := Scripted.new()
+	crush_choice.answer = {"p": 2, "lane": 2}
+	crush.chooser = crush_choice
+	await Overlords.signature(crush, "crushasaurus", difficulty)
+	_ok(crush.dark_lanes[1] == moving and crush.dark_lanes[0] == pushed \
+		and crush.dark_lanes[3] == untouched and crush.tokens(moving, "atk_tok") == 6 \
+		and crush.tokens(pushed, "atk_tok") == 0,
+		"Crushasaurus advances one chosen creature, pushing if needed and strengthening only it")
 
 
 func _test_movement_and_breach() -> void:
@@ -434,6 +446,36 @@ func _test_creature_entry_and_summoning() -> void:
 	await game.place_dark_creature(cheese, 3)
 	_ok(game.dark_lanes[0] == cheese and game.dark_lanes[3] == null,
 		"Black Cheese moves to the empty moat on entering play")
+
+	var brigadier_game = _game()
+	brigadier_game.configure_overlord(catalog, "crushasaurus", "novices")
+	brigadier_game.phase = "main"
+	var brigadier = _dark_creature(brigadier_game, catalog, "tailed_brigadier", 3)
+	var brigadier_other = brigadier_game._make_card("evil_eye", 2)
+	brigadier_game.dark_lanes[1] = brigadier_other
+	var brigadier_choice := Scripted.new()
+	brigadier_choice.answer = {"p": 2, "lane": 2, "row": "creature"}
+	brigadier_game.chooser = brigadier_choice
+	await DarkCreatures.enter_play(brigadier_game, brigadier, 3)
+	_ok(brigadier_game.dark_lanes[3] == brigadier and brigadier_game.dark_lanes[2] == brigadier_other,
+		"Tailed Brigadier relocates the other creature to the chosen empty land")
+
+	var traveler_game = _game()
+	traveler_game.configure_overlord(catalog, "three_little_fates", "novices")
+	traveler_game.phase = "main"
+	traveler_game.players[2].hp = 20
+	var traveler = _dark_creature(traveler_game, catalog, "time_traveler", 3)
+	var traveler_other = traveler_game._make_card("evil_eye", 2)
+	traveler_game.dark_lanes[1] = traveler_other
+	var next_army = traveler_game.players[2].deck.back()
+	var traveler_choice := Scripted.new()
+	traveler_choice.answers = [{"p": 2, "lane": 3}, {"p": 2, "lane": 0, "row": "creature"},
+		{"p": 2, "lane": 2, "row": "creature"}]
+	traveler_game.chooser = traveler_choice
+	await DarkCreatures.enter_play(traveler_game, traveler, 3)
+	_ok(traveler_game.dark_lanes[0] == traveler and traveler_game.dark_lanes[2] == traveler_other \
+		and traveler_game.dark_lanes[3] == next_army,
+		"Time Traveler relocates each chosen creature once before summoning into the portal")
 
 	var slime = _game()
 	slime.configure_overlord(catalog, "skyklor", "novices")
@@ -1441,10 +1483,26 @@ func _test_curse_effects() -> void:
 	var incoming = rush._make_card("evil_eye", 2)
 	rush.dark_lanes[1] = advancing
 	rush.players[2].deck = [incoming]
+	var rush_choice := Scripted.new()
+	rush_choice.answer = {"p": 2, "lane": 2, "row": "creature"}
+	rush.chooser = rush_choice
 	await DarkCurses.resolve(rush, "curse_03")
-	_ok(rush.dark_lanes[0] == advancing and rush.dark_lanes[3] == incoming \
+	_ok(rush.dark_lanes[2] == advancing and rush.dark_lanes[3] == incoming \
 		and rush.players[2].deck.is_empty(),
-		"Onslaught advances all dark creatures and summons from the army under Threat")
+		"Onslaught relocates dark creatures to chosen lands and summons under Threat")
+
+	var full_rush = _curse_game()
+	full_rush.players[2].hp = 50
+	full_rush.dark_enter_effect = func(_card, _lane): pass
+	for lane in full_rush.LANES:
+		full_rush.dark_lanes[lane] = full_rush._make_card("evil_eye", 2)
+	var full_before: Array = full_rush.dark_lanes.duplicate()
+	var reserved = full_rush._make_card("evil_eye", 2)
+	full_rush.players[2].deck = [reserved]
+	var full_success: bool = await DarkCurses.resolve(full_rush, "curse_03")
+	_ok(full_success and full_rush.dark_lanes == full_before \
+		and full_rush.players[2].deck == [reserved] and full_rush.phase != "over",
+		"Onslaught cannot relocate or summon onto occupied lands and does not advance creatures")
 
 	var blades = _curse_game()
 	blades.players[2].hp = 50
@@ -1579,13 +1637,15 @@ func _test_curse_effects() -> void:
 	leader.chooser = leader_choice
 	await DarkCurses.resolve(leader, "curse_23")
 	_ok(leader.dark_lanes[3] == moving and moving.damage == 1 \
-		and leader.tokens(moving, "atk_tok") == 3,
-		"Pack Leader moves to a chosen empty land, heals and grants attack counters")
+		and leader.tokens(moving, "atk_tok") == 3 and leader_choice.asked.size() == 1 \
+		and leader_choice.asked[0]["kind"] == "lane",
+		"Pack Leader moves to a chosen empty land, including backwards, then strengthens it")
 
 	var shadow_step = _curse_game()
 	shadow_step.players[2].hp = 20
 	var stepping = shadow_step._make_card("evil_eye", 2)
 	shadow_step.dark_lanes[1] = stepping
+	shadow_step.dark_enter_effect = func(_card, _lane): pass
 	for i in 2:
 		var shadow = DarkCard.new(shadow_step._next_uid, {"id": "shadow", "name": "Теневой",
 			"attack": 1, "defense": 1, "image": ""}, 2)

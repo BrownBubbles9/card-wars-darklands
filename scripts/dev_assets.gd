@@ -6,8 +6,8 @@ extends RefCounted
 ## the source files being edited.
 ## Where the game is: the file game_path.txt in the project's folder (the path to CardWars.pck
 ## or to its folder), else the place the installer puts it.
-## Sfx calls it first thing, before anything loads a picture. In an exported game and in a
-## project that has its pictures it does nothing.
+## Sfx calls it first thing, before anything loads a picture. In a build or a project that has
+## its pictures it does nothing.
 
 const PatchLoader = preload("res://scripts/patch_loader.gd")
 const PROBE := "res://assets/cards/sharp/_back.res"
@@ -18,9 +18,15 @@ static var loaded := false
 
 
 static func load_packs() -> void:
-	if loaded or OS.has_feature("template") or ResourceLoader.exists(PROBE):
+	if loaded or ResourceLoader.exists(PROBE):
 		return
 	loaded = true
+	if OS.has_feature("template"):
+		# A local build keeps the pictures and sounds in a pack next to the exe.
+		var beside := OS.get_executable_path().get_base_dir().path_join("CardWars.assets.pck")
+		if not ProjectSettings.load_resource_pack(beside, false):
+			push_error("Cannot load the assets pack " + beside)
+		return
 	if FileAccess.file_exists(ASSETS_PACK):
 		if not ProjectSettings.load_resource_pack(ASSETS_PACK, false):
 			push_error("Cannot load the development assets pack " + ASSETS_PACK)

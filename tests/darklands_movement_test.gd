@@ -8,7 +8,7 @@ class Host:
 	var barriers := 0
 	var over := false
 	var remove_on_entry := -1
-	var signature_on_entry := false
+	var advance_on_entry := false
 	var movement
 
 	func dark_game_over() -> bool:
@@ -18,9 +18,9 @@ class Host:
 		events.append(["enter", creature["uid"], lane])
 		if remove_on_entry >= 0:
 			dark_lanes[remove_on_entry] = null
-		if signature_on_entry:
-			signature_on_entry = false
-			await movement.crushasaurus(true)
+		if advance_on_entry:
+			advance_on_entry = false
+			await movement.advance_all()
 
 	func dark_breach(creature: Dictionary) -> void:
 		events.append(["breach", creature["uid"]])
@@ -30,9 +30,6 @@ class Host:
 		barriers -= 1
 		dark_lanes[0] = null
 
-	func dark_add_attack_tokens(creature: Dictionary, amount: int) -> void:
-		creature["tokens"] += amount
-
 var failures := 0
 
 
@@ -41,8 +38,7 @@ func _initialize() -> void:
 	await _test_push_and_breach()
 	await _test_breach_loss()
 	await _test_entry_removes_queued_creature()
-	await _test_crushasaurus()
-	await _test_nested_signature()
+	await _test_nested_movement()
 	print("DarkLands movement tests: %d failures" % failures)
 	quit(1 if failures else 0)
 
@@ -100,35 +96,14 @@ func _test_entry_removes_queued_creature() -> void:
 		"Entry effects resolve before advancing the next creature")
 
 
-func _test_crushasaurus() -> void:
-	var h := Host.new()
-	var removed := _card(1)
-	var first := _card(2)
-	var second := _card(3)
-	h.dark_lanes = [removed, first, null, second]
-	h.barriers = 1
-	var movement = Movement.new(h)
-	await movement.crushasaurus(true)
-	_ok(removed["tokens"] == 0 and first["tokens"] == 3 and second["tokens"] == 3,
-		"Crushasaurus grants three tokens to each surviving moved creature under Threat")
-	var other := Host.new()
-	var card := _card(4)
-	other.dark_lanes[3] = card
-	var other_movement = Movement.new(other)
-	await other_movement.crushasaurus(false)
-	_ok(card["tokens"] == 0 and other.dark_lanes[2] == card,
-		"Crushasaurus moves creatures without tokens above the Threat threshold")
-
-
-func _test_nested_signature() -> void:
+func _test_nested_movement() -> void:
 	var h := Host.new()
 	var first := _card(1)
 	var second := _card(2)
 	h.dark_lanes = [null, null, first, second]
 	h.movement = Movement.new(h)
-	h.signature_on_entry = true
+	h.advance_on_entry = true
 	await h.movement.advance_all()
-	_ok(h.dark_lanes == [first, null, second, null] and first["tokens"] == 3 \
-		and second["tokens"] == 3 \
+	_ok(h.dark_lanes == [first, null, second, null] \
 		and h.events == [["enter", 1, 1], ["enter", 1, 0], ["enter", 2, 2]],
-		"A nested signature moves all creatures once and applies its own Threat bonus")
+		"Nested advances track creatures already moved in the outer movement")

@@ -52,21 +52,6 @@ func advance(lane: int) -> Array:
 	return moved.values()
 
 
-## Crushasaurus's confirmed signature advances all creatures. The Threat bonus is
-## applied once per moved creature still in play, after movement resolves.
-func crushasaurus(threat: bool) -> void:
-	assert(host.has_method("dark_add_attack_tokens"),
-		"Crushasaurus's signature requires an attack-token handler")
-	var moved := await advance_all()
-	if not threat or host.dark_game_over():
-		return
-	for creature in moved:
-		if _find(int(creature["uid"])) >= 0:
-			await host.dark_add_attack_tokens(creature, 3)
-			if host.dark_game_over():
-				return
-
-
 func _mark_moved(creature) -> void:
 	for moved in _contexts:
 		moved[int(creature["uid"])] = creature

@@ -56,7 +56,8 @@ static func enter_play(game, creature, lane: int) -> void:
 					return
 				await Overlords.signature(game, game.dark_overlord_id, game.dark_difficulty)
 		"tailed_brigadier":
-			await game.dark_movement.advance_all([creature.uid])
+			if not await game.relocate_dark_creatures("Хвостатый Бригадир", [creature.uid]):
+				return
 		"lab_unyr":
 			var copies: Array = game.players[game.OVERLORD].discard.filter(
 				func(c): return c is DarkCard and c.dark_id == "lab_unyr")
@@ -82,9 +83,13 @@ static func enter_play(game, creature, lane: int) -> void:
 				await game.move_dark_to(creature, 0)
 		"time_traveler":
 			if threat["dire_threat"]:
-				await game.dark_movement.advance_all()
+				if not await game.relocate_dark_creatures("Путешественник Во Времени"):
+					return
 				if game.phase != "over":
-					await game.summon_army()
+					if game.dark_lanes[3] == null:
+						await game.summon_army()
+					else:
+						await game.log_msg("Портал занят — Существо Армии не призвано.")
 		"voltergeist":
 			await game.add_atk_tokens(creature, game.dark_curse_discard.size())
 
